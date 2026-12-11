@@ -3,16 +3,19 @@
 Fork of Sketchware Pro. All original features stay. AI writes Java/XML directly.
 Package: `pro.sketchware.ai` (installs next to original Sketchware Pro).
 
-## Phase 1 — Fork, rebrand, CI build  ✅ (this patch)
+## Phase 1 — Fork, rebrand, CI build  ✅
 - applicationId `pro.sketchware.ai`, app name "Sketchware AI", version `v7.1.0-ai.1`
 - Upstream Telegram/about workflows removed, new `build.yml`
 - Debug build signed with the repo testkey → every new APK installs over the old one
 
-## Phase 2 — AI settings + plain chat
+## Phase 2 — AI settings + plain chat  ✅
 - Settings screen: provider (OpenAI-compatible / Anthropic / Gemini), base URL, API key, model
 - API key encrypted with Android Keystore
-- Simple chat screen (streaming), token counter
-- New package: `pro.sketchware.ai.*`
+- Presets: OpenAI, OpenRouter, DeepSeek, Groq, Anthropic, Gemini + "Fetch models" + Test button
+- Chat screen: streaming, markdown, stop button, token counter, saved history
+- Long-press reply: copy message / copy code only / edit & resend / delete
+- Side menu: AI Chat, AI Settings
+- Code: `app/src/main/java/pro/sketchware/ai/`
 
 ## Phase 3 — AI Project type + file tools
 - New project type "AI Project": plain `app/src/main/{java,res,assets}` + AndroidManifest

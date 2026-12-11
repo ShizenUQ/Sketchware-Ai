@@ -219,6 +219,14 @@
             android:name="pro.sketchware.activities.settings.CodeShrinkingActivity"
             android:configChanges="orientation|screenSize" />
         <activity
+            android:name="pro.sketchware.ai.AiChatActivity"
+            android:configChanges="orientation|screenSize"
+            android:windowSoftInputMode="adjustResize" />
+        <activity
+            android:name="pro.sketchware.ai.AiSettingsActivity"
+            android:configChanges="orientation|screenSize"
+            android:windowSoftInputMode="adjustResize" />
+        <activity
             android:name="mod.hilal.saif.activities.android_manifest.AndroidManifestInjection"
             android:configChanges="orientation|screenSize" />
         <activity
