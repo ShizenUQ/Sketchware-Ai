@@ -374,6 +374,7 @@ public class MainActivity extends BasePermissionAppCompatActivity {
     @Override
     public void onResume() {
         super.onResume();
+        pro.sketchware.diagnostics.Diagnostics.showCrashNoticeIfNeeded(this);
         /* Check if the device is running low on storage space */
         long freeMegabytes = DeviceUtils.c();
         if (freeMegabytes < 100 && freeMegabytes > 0) {

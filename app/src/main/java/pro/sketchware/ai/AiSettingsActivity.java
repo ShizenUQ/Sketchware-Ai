@@ -17,6 +17,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 import pro.sketchware.R;
+import pro.sketchware.diagnostics.Diagnostics;
 
 public class AiSettingsActivity extends AppCompatActivity {
 
@@ -135,6 +136,7 @@ public class AiSettingsActivity extends AppCompatActivity {
             Toast.makeText(this, "Saved", Toast.LENGTH_SHORT).show();
             finish();
         } catch (Exception e) {
+            Diagnostics.error("AI Settings", "Saving settings failed", e);
             new MaterialAlertDialogBuilder(this)
                     .setTitle("Couldn't save")
                     .setMessage(e.toString())
@@ -158,6 +160,7 @@ public class AiSettingsActivity extends AppCompatActivity {
                 models = client.listModels(c);
             } catch (Exception e) {
                 error = e.getMessage();
+                Diagnostics.error("AI Settings", "Fetching models failed (" + c.provider.label + ")", e);
             }
             final List<String> result = models;
             final String err = error;
@@ -240,6 +243,7 @@ public class AiSettingsActivity extends AppCompatActivity {
 
             @Override
             public void onError(String message) {
+                Diagnostics.error("AI Settings", "Connection test failed (" + c.provider.label + ", " + c.model + ")", message);
                 show("❌ Failed", message);
             }
         }));

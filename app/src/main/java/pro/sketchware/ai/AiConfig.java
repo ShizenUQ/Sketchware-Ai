@@ -56,6 +56,7 @@ public final class AiConfig {
 
     private static final String PREFS = "ai_settings";
     private static final String KEY_ALIAS = "sketchware_ai_api_key";
+    private static boolean warnedDecrypt;
 
     public Provider provider = Provider.OPENAI;
     public String baseUrl = "https://api.openai.com/v1";
@@ -88,6 +89,11 @@ public final class AiConfig {
                 c.apiKey = decrypt(enc);
             } catch (Exception e) {
                 c.apiKey = ""; // keystore key lost (e.g. app data restored) -> ask again
+                if (!warnedDecrypt) {
+                    warnedDecrypt = true;
+                    pro.sketchware.diagnostics.Diagnostics.warn("AI Settings",
+                            "Saved API key couldn't be decrypted, enter it again", e.toString());
+                }
             }
         }
         return c;

@@ -39,11 +39,14 @@ import java.util.regex.Pattern;
 
 import io.noties.markwon.Markwon;
 import pro.sketchware.R;
+import pro.sketchware.diagnostics.Diagnostics;
 
 /** General AI chat (Phase 2). Per-project chats with file tools come in Phase 3. */
 public class AiChatActivity extends AppCompatActivity {
 
     public static final String EXTRA_CHAT_ID = "chat_id";
+    /** Text to put in the input box (e.g. an error report from Diagnostics). */
+    public static final String EXTRA_PREFILL = "prefill";
     private static final Pattern CODE_BLOCK = Pattern.compile("```[^\\n]*\\n([\\s\\S]*?)```");
     private static final long UI_THROTTLE_MS = 80;
 
@@ -99,6 +102,9 @@ public class AiChatActivity extends AppCompatActivity {
         adapter.notifyDataSetChanged();
         updateEmpty();
         scrollToBottom();
+
+        String prefill = getIntent().getStringExtra(EXTRA_PREFILL);
+        if (prefill != null && savedInstanceState == null) input.setText(prefill);
 
         sendButton.setOnClickListener(v -> {
             if (streaming) {
@@ -235,6 +241,7 @@ public class AiChatActivity extends AppCompatActivity {
             reply.content = streamBuffer.toString();
         }
         if (error != null) {
+            Diagnostics.error("AI Chat", "AI request failed (" + (config != null ? config.provider.label + ", " + config.model : "?") + ")", error);
             reply.error = true;
             reply.content = (reply.content.isEmpty() ? "" : reply.content + "\n\n") + "⚠️ " + error;
         } else if (reply.content.isEmpty()) {

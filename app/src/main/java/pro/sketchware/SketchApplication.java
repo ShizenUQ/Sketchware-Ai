@@ -12,6 +12,7 @@ import androidx.annotation.NonNull;
 
 import com.besome.sketch.tools.CollectErrorActivity;
 
+import pro.sketchware.diagnostics.Diagnostics;
 import pro.sketchware.utility.AnalyticsHelper;
 import pro.sketchware.utility.FileUtil;
 import pro.sketchware.utility.LanguageManager;
@@ -42,6 +43,7 @@ public class SketchApplication extends Application {
     @Override
     public void onCreate() {
         mApplicationContext = getApplicationContext();
+        Diagnostics.init(this);
         SharedPreferences prefs = getSharedPreferences(SHRINKER_PREFS, MODE_PRIVATE);
         String engine = prefs.getString(PREF_ENGINE, null);
         String path = prefs.getString(PREF_PATH, null);
@@ -55,6 +57,7 @@ public class SketchApplication extends Application {
         Thread.setDefaultUncaughtExceptionHandler(new Thread.UncaughtExceptionHandler() {
             @Override
             public void uncaughtException(@NonNull Thread thread, @NonNull Throwable throwable) {
+                Diagnostics.recordCrash(getApplicationContext(), thread, throwable);
                 String activeShrinker = runningShrinker;
                 boolean deferred = false;
                 if (throwable instanceof OutOfMemoryError && activeShrinker != null) {

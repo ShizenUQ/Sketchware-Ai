@@ -17,6 +17,14 @@ Package: `pro.sketchware.ai` (installs next to original Sketchware Pro).
 - Side menu: AI Chat, AI Settings
 - Code: `app/src/main/java/pro/sketchware/ai/`
 
+## Phase 2.5 — Diagnostics  ✅
+- Records crashes of Sketchware AI itself (feature, screen, stack trace, versions) before the crash screen
+- "Crashed last time" popup on next launch
+- Feature error log: AI Chat / AI Settings errors, build failures (tagged BUILD)
+- Diagnostics screen in side menu: filter All / Crashes / Errors / Builds, Copy report, Ask AI, Delete
+- API keys + storage paths scrubbed from reports, all local
+- New features log with: `Diagnostics.error("Feature", "message", throwable_or_detail)`
+
 ## Phase 3 — AI Project type + file tools
 - New project type "AI Project": plain `app/src/main/{java,res,assets}` + AndroidManifest
 - Skips block codegen (Jx / Ox / Lx), goes straight to AAPT2 → ECJ/Kotlin → D8 → sign

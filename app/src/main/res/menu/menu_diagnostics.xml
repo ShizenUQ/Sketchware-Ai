@@ -1,0 +1,15 @@
+<menu xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto">
+    <item
+        android:id="@+id/action_diag_copy_all"
+        android:title="Copy all reports"
+        app:showAsAction="never" />
+    <item
+        android:id="@+id/action_diag_test"
+        android:title="Log a test error"
+        app:showAsAction="never" />
+    <item
+        android:id="@+id/action_diag_clear"
+        android:title="Clear all"
+        app:showAsAction="never" />
+</menu>

@@ -33,6 +33,12 @@ public class CompileErrorSaver {
     public void writeLogsToFile(String errorText) {
         if (logFileExists()) FileUtil.deleteFile(path);
         FileUtil.writeFile(path, errorText);
+        String firstLine = errorText == null ? "" : errorText.trim();
+        int nl = firstLine.indexOf('\n');
+        if (nl > 0) firstLine = firstLine.substring(0, nl);
+        if (firstLine.length() > 160) firstLine = firstLine.substring(0, 160) + "…";
+        pro.sketchware.diagnostics.Diagnostics.build("Build",
+                "Project " + sc_id + " failed to build: " + firstLine, errorText);
     }
 
     /**

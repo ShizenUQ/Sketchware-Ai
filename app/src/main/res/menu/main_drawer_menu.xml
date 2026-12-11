@@ -11,6 +11,11 @@
         android:title="AI Settings" />
 
     <item
+        android:id="@+id/diagnostics"
+        android:icon="@drawable/ic_mtrl_bug_report"
+        android:title="Diagnostics" />
+
+    <item
         android:id="@+id/about_team"
         android:icon="@drawable/ic_mtrl_team"
         android:title="@string/msg_about_the_team" />
