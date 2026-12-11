@@ -13,13 +13,13 @@ android {
     }.standardOutput.asText.get().trim()
 
     defaultConfig {
-        applicationId = "pro.sketchware"
+        applicationId = "pro.sketchware.ai"
         namespace = "pro.sketchware"
         //noinspection ExpiredTargetSdkVersion since we don't target getting Sketchware Pro on Google Play.
         targetSdk = 28
         minSdk = 26
         versionCode = 150
-        versionName = "v7.1.0"
+        versionName = "v7.1.0-ai.1"
 
         buildConfigField("String", "GIT_HASH", "\"${gitCommitHash}\"")
 
@@ -27,6 +27,10 @@ android {
     }
 
     buildTypes {
+        debug {
+            // Same testkey every CI build, so new APKs install over old ones
+            signingConfig = signingConfigs.debug
+        }
         release {
             minifyEnabled = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
