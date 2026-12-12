@@ -106,7 +106,7 @@ public final class AiAgent {
 
                 final StringBuilder text = new StringBuilder();
                 final String[] fail = {null};
-                backend.chat(c, new ArrayList<>(send), new AiClient.StreamListener() {
+                final AiClient.StreamListener listener = new AiClient.StreamListener() {
                     @Override
                     public void onDelta(String t) {
                         text.append(t);
@@ -125,7 +125,31 @@ public final class AiAgent {
                     public void onError(String message) {
                         fail[0] = message;
                     }
-                });
+                };
+                int attempt = 0;
+                while (true) {
+                    text.setLength(0);
+                    fail[0] = null;
+                    backend.chat(c, new ArrayList<>(send), listener);
+                    if (fail[0] == null || cancelled || !AiRetry.isTransient(fail[0]) || attempt >= AiRetry.MAX_RETRIES) break;
+                    attempt++;
+                    long wait = AiRetry.delayMs(attempt);
+                    final String note = "⏳ " + AiModels.shortError(fail[0]) + "\nRetrying in " + (wait / 1000) + "s (try "
+                            + attempt + " of " + AiRetry.MAX_RETRIES + ")…";
+                    post(() -> {
+                        reply.content = note;
+                        cb.onUpdate(reply);
+                    });
+                    for (long waited = 0; waited < wait && !cancelled; waited += 250) {
+                        try {
+                            Thread.sleep(250);
+                        } catch (InterruptedException ie) {
+                            Thread.currentThread().interrupt();
+                            cancelled = true;
+                        }
+                    }
+                    if (cancelled) break;
+                }
 
                 String full = text.toString();
                 List<AiToolParser.Call> calls = AiToolParser.parse(full);
@@ -268,7 +292,8 @@ public final class AiAgent {
         }
         try {
             String text = uiRunner.check(screen == null ? "" : screen.trim());
-            return AiFileTools.Result.ok(text);
+            // a real report starts with "SCREEN"; anything else is a failure message
+            return text.startsWith("SCREEN") ? AiFileTools.Result.ok(text) : AiFileTools.Result.error(text);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             return AiFileTools.Result.error("UI check interrupted");

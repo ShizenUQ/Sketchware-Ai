@@ -1,0 +1,64 @@
+package pro.sketchware.ai;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.Locale;
+
+/** Helpers for the model list fetched from a provider. Pure Java. */
+public final class AiModels {
+
+    private static final String[] PREFER = {
+            "claude-sonnet", "claude-opus", "gpt-5", "gpt-4.1", "gpt-4o", "gemini-3", "gemini-2.5-pro", "gemini-pro",
+            "deepseek-chat", "deepseek-v", "llama-3.3", "qwen"};
+    private static final String[] AVOID = {
+            "-mini", "nano", "lite", "flash", "haiku", "preview", "audio", "realtime", "image", "tts", "transcribe",
+            "embed", "vision", "moderation", "search", "whisper", "dall", "instruct", "codex", "thinking-exp"};
+
+    private AiModels() {
+    }
+
+    /** A good coding model from the list, or null if the list is empty. */
+    public static String pickDefault(List<String> models) {
+        if (models == null || models.isEmpty()) return null;
+        for (String want : PREFER) {
+            List<String> hits = new ArrayList<>();
+            for (String m : models) {
+                String l = m.toLowerCase(Locale.ROOT);
+                if (!l.contains(want)) continue;
+                boolean bad = false;
+                for (String a : AVOID) if (l.contains(a)) { bad = true; break; }
+                if (!bad) hits.add(m);
+            }
+            if (!hits.isEmpty()) {
+                // newer versions usually sort later; dated snapshots (…-2025xxxx) lose against the plain alias
+                Collections.sort(hits, (a, b) -> {
+                    boolean da = a.matches(".*\\d{8}.*"), db = b.matches(".*\\d{8}.*");
+                    if (da != db) return da ? 1 : -1;
+                    return b.compareTo(a);
+                });
+                return hits.get(0);
+            }
+        }
+        return models.get(0);
+    }
+
+    /** One-line, human friendly version of a fetch error. */
+    public static String shortError(String message) {
+        if (message == null || message.trim().isEmpty()) return "Couldn't reach the API";
+        String m = message.trim();
+        String l = m.toLowerCase(Locale.ROOT);
+        if (l.contains("401") || l.contains("invalid api key") || l.contains("incorrect api key") || l.contains("unauthorized")
+                || l.contains("api key not valid") || l.contains("authentication")) return "Key rejected (check the key and provider)";
+        if (l.contains("403") || l.contains("permission")) return "Key has no permission for this API";
+        if (l.contains("404")) return "Wrong base URL (404)";
+        if (l.contains("429")) return "Rate limited, try again in a moment";
+        if (l.contains("503") || l.contains("overloaded") || l.contains("high demand")) return "The model is busy right now (503)";
+        if (l.contains("500") || l.contains("502") || l.contains("504") || l.contains("529")) return "The AI server had a problem (" + (l.contains("500") ? "500" : l.contains("502") ? "502" : l.contains("504") ? "504" : "529") + ")";
+        if (l.contains("unable to resolve") || l.contains("timeout") || l.contains("failed to connect"))
+            return "No connection to the server";
+        int nl = m.indexOf('\n');
+        if (nl > 0) m = m.substring(0, nl);
+        return m.length() > 120 ? m.substring(0, 120) + "…" : m;
+    }
+}

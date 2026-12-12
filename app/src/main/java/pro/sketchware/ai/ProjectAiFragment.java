@@ -288,7 +288,7 @@ public class ProjectAiFragment extends Fragment {
                     notice("Stopped. Files already changed can be undone with the Undo button.");
                 } else if (error != null) {
                     AiMessage last = messages.isEmpty() ? null : messages.get(messages.size() - 1);
-                    Diagnostics.error("AI Agent", "AI task ended with a problem (" + config.model + ")", error);
+                    Diagnostics.error("AI Agent", AiModels.shortError(error) + " (" + config.model + ")", error);
                     if (last == null || !last.error) notice("⚠️ " + error);
                 }
                 setRunning(false);

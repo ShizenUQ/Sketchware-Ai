@@ -92,7 +92,7 @@ public final class AiUiPreview {
             if (appTheme != 0) theme.applyStyle(appTheme, true);
 
             final Resources fres = res;
-            Context ctx = new ContextWrapper(ide) {
+            Context ctx = new ContextWrapper(ide.getApplicationContext()) {
                 @Override
                 public Resources getResources() {
                     return fres;
@@ -109,7 +109,10 @@ public final class AiUiPreview {
                 }
             };
 
-            LayoutInflater inflater = LayoutInflater.from(ide).cloneInContext(ctx);
+            // NOT from the activity: its inflater carries AppCompat's view factory, which turns every
+            // <Button>/<TextView> into AppCompat widgets that demand an AppCompat theme. The application
+            // context's inflater has no such factory.
+            LayoutInflater inflater = LayoutInflater.from(ide.getApplicationContext()).cloneInContext(ctx);
             inflater.setFactory2(new PlaceholderFactory());
 
             FrameLayout host = new FrameLayout(ctx);
