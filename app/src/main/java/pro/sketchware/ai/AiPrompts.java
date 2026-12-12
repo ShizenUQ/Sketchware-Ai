@@ -78,8 +78,9 @@ public final class AiPrompts {
         } else {
             sb.append("\nThis is a BLOCK PROJECT (visual blocks). You can NOT change the blocks, the visual View editor, or AndroidManifest.xml. ")
                     .append("What you can edit are the project's own custom files: java/ (Java Manager), res/ (Resource Manager), assets/. ")
-                    .append("The IDE generates MainActivity and the layouts from the blocks. If the user needs a change you can't make, say exactly what to do in the editor ")
-                    .append("(or suggest converting to an AI Project from the ⋮ menu).\n");
+                    .append("The IDE generates MainActivity and the layouts from the blocks, so new classes you write are NOT used by the app unless the blocks call them. ")
+                    .append("Do NOT build a whole new app, game or screen here. If the user wants one, tell them to tap More → Make AI project first, and stop. ")
+                    .append("Otherwise say exactly what to do in the editor.\n");
         }
 
         sb.append("\n## Files now\n");

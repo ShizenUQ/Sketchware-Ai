@@ -57,6 +57,9 @@ public class ProjectAiFragment extends Fragment {
         return f;
     }
 
+    /** Projects where the user chose "Keep blocks" this app session. */
+    private static final java.util.Set<String> blockModeAccepted = new java.util.HashSet<>();
+
     private final List<AiMessage> messages = new ArrayList<>();
     private final AiClient client = new AiClient();
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
@@ -190,8 +193,10 @@ public class ProjectAiFragment extends Fragment {
         if (banner == null) return;
         boolean ai = project.isAiProject();
         String model = config != null && config.isReady() ? config.model : "not set up";
-        banner.setText((ai ? "AI project — the AI owns all the code" : "Block project — the AI edits custom Java/res/assets files")
+        banner.setText((ai ? "AI project — the AI owns all the code"
+                : "⚠ Block project: the AI can't change screens or the manifest. Tap here to make it an AI project")
                 + "  ·  " + model);
+        banner.setOnClickListener(ai ? null : x -> convertDialog());
         emptyView.setText(ai
                 ? "Describe the app you want.\nThe AI writes the Java, layouts and manifest,\nthen you tap Run."
                 : "Ask the AI to add or fix code in this project.\nIt can't change blocks or the visual editor.\nTip: More → Make AI project lets it build everything.");
@@ -208,6 +213,21 @@ public class ProjectAiFragment extends Fragment {
                     .setTitle("AI not set up")
                     .setMessage("Add your API key, base URL and model first.")
                     .setPositiveButton("Open settings", (d, w) -> startActivity(new Intent(requireContext(), AiSettingsActivity.class)))
+                    .setNegativeButton("Cancel", null)
+                    .show();
+            return;
+        }
+        if (!project.isAiProject() && !blockModeAccepted.contains(scId)) {
+            new MaterialAlertDialogBuilder(requireContext())
+                    .setTitle("This is a block project")
+                    .setMessage("In a block project the AI can NOT change the screen, MainActivity or the manifest, "
+                            + "so a new app or game won't show up when you Run.\n\n"
+                            + "To let the AI build the whole app, make it an AI project. You can switch back anytime.")
+                    .setPositiveButton("Make AI project", (d, w) -> convertThen(this::send))
+                    .setNeutralButton("Keep blocks", (d, w) -> {
+                        blockModeAccepted.add(scId);
+                        send();
+                    })
                     .setNegativeButton("Cancel", null)
                     .show();
             return;
@@ -427,6 +447,39 @@ public class ProjectAiFragment extends Fragment {
     }
 
     private void askModel() {
+        final AiConfig global = AiConfig.load(requireContext());
+        if (!global.isReady()) {
+            Toast.makeText(requireContext(), "Set up your API key in AI settings first", Toast.LENGTH_LONG).show();
+            return;
+        }
+        Toast.makeText(requireContext(), "Loading models…", Toast.LENGTH_SHORT).show();
+        executor.execute(() -> {
+            List<String> list = null;
+            try {
+                list = client.listModels(global);
+            } catch (Exception ignored) {
+            }
+            final List<String> result = list;
+            ui.post(() -> {
+                if (!isAdded()) return;
+                if (result == null || result.isEmpty()) {
+                    askModelText();
+                    return;
+                }
+                String[] items = new String[result.size() + 1];
+                items[0] = "Use the global model (" + global.model + ")";
+                for (int i = 0; i < result.size(); i++) items[i + 1] = result.get(i);
+                String cur = projectModel();
+                new MaterialAlertDialogBuilder(requireContext())
+                        .setTitle("Model for this project" + (cur.isEmpty() ? "" : " (now: " + cur + ")"))
+                        .setItems(items, (d, which) -> setProjectModel(which == 0 ? "" : items[which]))
+                        .setNegativeButton("Cancel", null)
+                        .show();
+            });
+        });
+    }
+
+    private void askModelText() {
         EditText et = new EditText(requireContext());
         et.setHint("model id, empty = use the global one");
         et.setText(projectModel());
@@ -460,11 +513,17 @@ public class ProjectAiFragment extends Fragment {
 
     private void convertDialog() {
         if (running) return;
+        convertThen(null);
+    }
+
+    /** Asks, converts, then runs {@code after} (if any) on the UI thread. */
+    private void convertThen(Runnable after) {
+        if (running) return;
         new MaterialAlertDialogBuilder(requireContext())
                 .setTitle("Make AI project?")
                 .setMessage("The AI gets a starter app (MainActivity, layout, manifest) and owns all the code. "
                         + "When you tap Run, the AI's files are built INSTEAD of your blocks and the View editor.\n\n"
-                        + "Your blocks and layouts are not deleted. \"Back to block project\" in this menu restores them.")
+                        + "Your blocks and layouts are not deleted. \"Back to block project\" in the More menu restores them.")
                 .setPositiveButton("Make AI project", (d, w) -> {
                     final Context ctx = requireContext().getApplicationContext();
                     executor.execute(() -> {
@@ -483,6 +542,7 @@ public class ProjectAiFragment extends Fragment {
                             } else {
                                 notice("✅ This is now an AI project. Tell me what to build.");
                                 saveChat();
+                                if (after != null) after.run();
                             }
                             refreshHeader();
                         });

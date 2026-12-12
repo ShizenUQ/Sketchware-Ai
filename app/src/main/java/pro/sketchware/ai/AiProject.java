@@ -213,6 +213,8 @@ public final class AiProject implements AiWorkspace {
             AiFileTools.writeText(notes, "# " + appName + "\n\nAI project. Notes for future work go here.\n");
         }
 
+        adoptCustomFiles(main);
+
         try {
             new BuildSettings(scId).setValue(BuildSettings.SETTING_JAVA_VERSION, "1.8");
         } catch (Throwable ignored) {
@@ -224,6 +226,62 @@ public final class AiProject implements AiWorkspace {
     public void revert() {
         //noinspection ResultOfMethodCallIgnored
         new File(aiDir, "project.json").delete();
+        for (String sub : CUSTOM_DIRS) {
+            File files = new File(wq.b(scId), "files/" + sub);
+            File backup = new File(wq.b(scId), "files/" + sub + BACKUP_SUFFIX);
+            if (backup.isDirectory() && (!files.exists() || isEmptyTree(files))) {
+                deleteTree(files);
+                //noinspection ResultOfMethodCallIgnored
+                backup.renameTo(files);
+            }
+        }
+    }
+
+    private static final String[] CUSTOM_DIRS = {"java", "resource", "assets"};
+    private static final String BACKUP_SUFFIX = "_blocks_backup";
+
+    /**
+     * The block project's own custom files (Java Manager / Resource Manager / assets) are also compiled by the
+     * normal build, so they would clash with the AI's files. Copy them into the AI tree and park the originals.
+     */
+    private void adoptCustomFiles(File main) throws IOException {
+        for (String sub : CUSTOM_DIRS) {
+            File files = new File(wq.b(scId), "files/" + sub);
+            if (!files.isDirectory() || isEmptyTree(files)) continue;
+            String target = sub.equals("resource") ? "res" : sub;
+            copyTreeNoOverwrite(files, new File(main, target));
+            File backup = new File(wq.b(scId), "files/" + sub + BACKUP_SUFFIX);
+            deleteTree(backup);
+            if (!files.renameTo(backup)) throw new IOException("can't move " + files);
+        }
+    }
+
+    private static boolean isEmptyTree(File f) {
+        if (f.isFile()) return false;
+        File[] kids = f.listFiles();
+        if (kids == null) return true;
+        for (File k : kids) if (!isEmptyTree(k)) return false;
+        return true;
+    }
+
+    private static void copyTreeNoOverwrite(File from, File to) throws IOException {
+        if (!from.isDirectory()) return;
+        if (!to.isDirectory() && !to.mkdirs()) throw new IOException("can't create " + to);
+        File[] kids = from.listFiles();
+        if (kids == null) return;
+        for (File k : kids) {
+            File dest = new File(to, k.getName());
+            if (k.isDirectory()) {
+                copyTreeNoOverwrite(k, dest);
+            } else if (!dest.exists()) {
+                try (java.io.InputStream in = new java.io.FileInputStream(k);
+                     java.io.OutputStream out = new java.io.FileOutputStream(dest)) {
+                    byte[] buf = new byte[8192];
+                    int n;
+                    while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                }
+            }
+        }
     }
 
     private static String xml(String s) {
