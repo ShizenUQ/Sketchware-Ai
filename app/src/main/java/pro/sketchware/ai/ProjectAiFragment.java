@@ -295,7 +295,7 @@ public class ProjectAiFragment extends Fragment {
                 saveChat();
                 scrollToBottom();
             }
-        }, ui::post).withBuildRunner(this::runBuildFromAgent);
+        }, ui::post).withBuildRunner(this::runBuildFromAgent).withUiRunner(this::runUiFromAgent);
 
         setRunning(true);
         final AiAgent a = agent;
@@ -324,6 +324,125 @@ public class ProjectAiFragment extends Fragment {
         AiBuildBridge.Outcome o = AiBuildBridge.await(10 * 60 * 1000L, cancelled);
         if (o == null) AiBuildBridge.disarm();
         return o;
+    }
+
+    // ------------------------------------------------------------ UI preview
+
+    /** Layout names (without .xml) the project has, "main" first. */
+    private List<String> layoutNames() {
+        List<String> names = new ArrayList<>();
+        File dir = new File(project.dir("res"), "layout");
+        File[] files = dir.listFiles();
+        if (files != null) {
+            for (File f : files) {
+                if (f.isFile() && f.getName().endsWith(".xml")) names.add(f.getName().substring(0, f.getName().length() - 4));
+            }
+        }
+        java.util.Collections.sort(names);
+        if (names.remove("main")) names.add(0, "main");
+        return names;
+    }
+
+    /** Agent thread: draw the built APK's screen on the UI thread and return the report text. */
+    private String runUiFromAgent(String screen) throws InterruptedException {
+        List<String> names = layoutNames();
+        if (names.isEmpty()) return "There are no layout files in res/layout/ yet.";
+        final String name = screen == null || screen.isEmpty() ? names.get(0) : screen.replace(".xml", "");
+        if (!names.contains(name)) return "No layout named '" + name + "'. Layouts: " + names;
+        final String[] out = {"The UI check did not run."};
+        final java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
+        ui.post(() -> {
+            try {
+                if (isAdded() && getActivity() instanceof com.besome.sketch.design.DesignActivity) {
+                    String apk = ((com.besome.sketch.design.DesignActivity) getActivity()).getBuiltApkPath();
+                    out[0] = AiUiPreview.render(requireContext(), apk, name, false).text;
+                }
+            } catch (Throwable t) {
+                out[0] = "UI check failed: " + t;
+            } finally {
+                done.countDown();
+            }
+        });
+        if (!done.await(30, java.util.concurrent.TimeUnit.SECONDS)) return "The UI check timed out.";
+        return out[0];
+    }
+
+    /** Button for the user: build, then show the screen as an image with the same report the AI gets. */
+    private void previewScreens() {
+        if (running) return;
+        final List<String> names = layoutNames();
+        if (names.isEmpty()) {
+            Toast.makeText(requireContext(), "No layouts yet (res/layout is empty)", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (names.size() == 1) {
+            buildThenPreview(names.get(0));
+        } else {
+            new MaterialAlertDialogBuilder(requireContext())
+                    .setTitle("Preview which screen?")
+                    .setItems(names.toArray(new String[0]), (d, which) -> buildThenPreview(names.get(which)))
+                    .show();
+        }
+    }
+
+    private void buildThenPreview(String name) {
+        Toast.makeText(requireContext(), "Building to preview…", Toast.LENGTH_SHORT).show();
+        setRunning(true);
+        executor.execute(() -> {
+            String error = null;
+            try {
+                String[] why = {null};
+                AiBuildBridge.Outcome o = runBuildFromAgent(() -> false, why);
+                if (o == null) error = why[0] != null ? why[0] : "The build did not finish.";
+                else if (!o.ok) error = "Build failed:\n" + AiBuildLog.condense(o.log);
+            } catch (InterruptedException e) {
+                error = "Interrupted";
+            }
+            final String err = error;
+            ui.post(() -> {
+                if (!isAdded()) return;
+                setRunning(false);
+                if (err != null) {
+                    new MaterialAlertDialogBuilder(requireContext()).setTitle("Can't preview").setMessage(err)
+                            .setPositiveButton("OK", null).show();
+                    return;
+                }
+                String apk = ((com.besome.sketch.design.DesignActivity) requireActivity()).getBuiltApkPath();
+                AiUiPreview.Result r = AiUiPreview.render(requireContext(), apk, name, true);
+                showPreview(name, r);
+            });
+        });
+    }
+
+    private void showPreview(String name, AiUiPreview.Result r) {
+        LinearLayout box = new LinearLayout(requireContext());
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(24, 16, 24, 16);
+        if (r.bitmap != null) {
+            android.widget.ImageView iv = new android.widget.ImageView(requireContext());
+            iv.setAdjustViewBounds(true);
+            iv.setImageBitmap(r.bitmap);
+            iv.setBackgroundColor(0xFFCCCCCC);
+            box.addView(iv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
+        TextView tv = new TextView(requireContext());
+        tv.setTypeface(Typeface.MONOSPACE);
+        tv.setTextSize(11);
+        tv.setTextIsSelectable(true);
+        tv.setText(r.text);
+        tv.setPadding(0, 16, 0, 0);
+        box.addView(tv);
+        ScrollView sv = new ScrollView(requireContext());
+        sv.addView(box);
+        new MaterialAlertDialogBuilder(requireContext())
+                .setTitle("Preview: " + name + ".xml")
+                .setView(sv)
+                .setPositiveButton("Close", null)
+                .setNeutralButton("Ask AI to fix", (d, w) -> {
+                    input.setText("Check the UI of " + name + " with check_ui and fix everything that looks wrong or misaligned.");
+                    send();
+                })
+                .show();
     }
 
     private final Runnable flushRunnable = () -> {
@@ -445,6 +564,7 @@ public class ProjectAiFragment extends Fragment {
     private void showMore(View anchor) {
         PopupMenu pm = new PopupMenu(requireContext(), anchor);
         pm.getMenu().add(0, 1, 0, "Model for this project…");
+        pm.getMenu().add(0, 5, 0, "Preview screens");
         pm.getMenu().add(0, 2, 1, "New chat");
         pm.getMenu().add(0, 3, 2, project.isAiProject() ? "Back to block project" : "Make AI project");
         pm.getMenu().add(0, 4, 3, "AI settings (key, provider)");
@@ -455,6 +575,9 @@ public class ProjectAiFragment extends Fragment {
                     return true;
                 case 2:
                     newChat();
+                    return true;
+                case 5:
+                    previewScreens();
                     return true;
                 case 3:
                     if (project.isAiProject()) revertDialog();

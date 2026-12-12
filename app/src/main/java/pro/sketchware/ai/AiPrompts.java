@@ -39,7 +39,8 @@ public final class AiPrompts {
                 .append("   change part of a file. You can put several SEARCH/REPLACE blocks in one patch.\n");
         sb.append("<delete_file path=\"java/Old.java\"/>   delete a file\n");
         sb.append("<read_build_log/>                    show the compile errors of the user's last build\n");
-        sb.append("<build_project/>                     compile the project for real (nothing is installed). Returns BUILD_SUCCESS or the error lines\n\n");
+        sb.append("<build_project/>                     compile the project for real (nothing is installed). Returns BUILD_SUCCESS or the error lines\n");
+        sb.append("<check_ui screen=\"main\"/>          draw res/layout/main.xml from the built app and list layout problems (misaligned rows, overlaps, cut-off text, tiny buttons) plus a compact view tree. Builds first if needed\n\n");
 
         sb.append("## Rules\n");
         sb.append("- Always read_file a file before you change it, unless you are creating it. Never edit from memory.\n");
@@ -50,6 +51,8 @@ public final class AiPrompts {
         sb.append("- WARNING lines in a tool result are real problems in the file you just wrote. Fix them before you finish.\n");
         sb.append("- After you finish changing files, call build_project to check that it compiles. If it fails, fix the errors it lists and build again. ")
                 .append("Do not stop while the build is failing (you get at most ").append(AiAgent.MAX_BUILDS).append(" builds per message; then explain what is still wrong).\n");
+        sb.append("- Whenever you create or change a layout, call check_ui for that screen and fix the ISSUES it reports, then check again. ")
+                .append("Views the tool marks \"custom view, not drawn\" are your own or library classes: their inside can't be judged, only their size and position.\n");
         sb.append("- A successful build only proves it compiles, not that it looks or works right. Check your own work carefully: every class you use must be imported, every id/resource you reference must exist, every Activity must be declared in the manifest.\n");
         sb.append("- Keep going until the task is done, then give a short summary in plain words: what you changed and anything the user must do (like tapping Run). If something is impossible, say so honestly instead of faking it.\n");
         sb.append("- If you learn something future work needs (architecture, decisions, TODOs), keep it short in PROJECT.md.\n\n");

@@ -42,7 +42,10 @@ public final class AiAgent {
     private final Callback cb;
     private final Executor ui;
     private BuildRunner buildRunner;
+    private UiRunner uiRunner;
     private int builds;
+    /** true until a build succeeded after the last file change, so check_ui knows to build first */
+    private boolean needsBuild = true;
     private volatile boolean cancelled;
 
     public AiAgent(ChatBackend backend, AiWorkspace ws, AiConfig cfg, AiPrompts.Facts facts, Callback cb, Executor ui) {
@@ -62,6 +65,16 @@ public final class AiAgent {
 
     public AiAgent withBuildRunner(BuildRunner r) {
         this.buildRunner = r;
+        return this;
+    }
+
+    /** Draws a screen of the last built APK and returns the UI report text. Blocking. */
+    public interface UiRunner {
+        String check(String screen) throws InterruptedException;
+    }
+
+    public AiAgent withUiRunner(UiRunner r) {
+        this.uiRunner = r;
         return this;
     }
 
@@ -167,12 +180,15 @@ public final class AiAgent {
                         r = AiFileTools.Result.error("this exact change was already tried " + n + " times. Stop and explain to the user what is blocking you.");
                     } else if (AiToolParser.BUILD_PROJECT.equals(call.name)) {
                         r = runBuild();
+                    } else if (AiToolParser.CHECK_UI.equals(call.name)) {
+                        r = runUi(call.attrs.get("screen"));
                     } else {
                         r = tools.run(call);
                     }
                     if (r.ok && (call.name.equals(AiToolParser.WRITE_FILE) || call.name.equals(AiToolParser.PATCH_FILE)
                             || call.name.equals(AiToolParser.DELETE_FILE))) {
                         seen.clear(); // state changed, re-reading is legitimate again
+                        needsBuild = true;
                     }
                     results.append("\n### ").append(AiToolParser.summary(call, true)).append('\n').append(r.text).append('\n');
                     if (summary.length() > 0) summary.append('\n');
@@ -230,6 +246,7 @@ public final class AiAgent {
                 return AiFileTools.Result.error(why[0] != null ? why[0] : "the build did not finish (timed out or was cancelled).");
             }
             if (o.ok) {
+                needsBuild = false;
                 return AiFileTools.Result.ok("BUILD_SUCCESS. The APK compiled without errors (not installed). "
                         + "Tell the user to tap Run to install it, unless you still want to improve something.");
             }
@@ -240,6 +257,21 @@ public final class AiAgent {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             return AiFileTools.Result.error("build interrupted");
+        }
+    }
+
+    private AiFileTools.Result runUi(String screen) {
+        if (uiRunner == null) return AiFileTools.Result.error("the UI check is not available here.");
+        if (needsBuild) {
+            AiFileTools.Result b = runBuild();
+            if (!b.ok) return b;
+        }
+        try {
+            String text = uiRunner.check(screen == null ? "" : screen.trim());
+            return AiFileTools.Result.ok(text);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return AiFileTools.Result.error("UI check interrupted");
         }
     }
 

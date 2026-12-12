@@ -27,10 +27,11 @@ public final class AiToolParser {
     public static final String DELETE_FILE = "delete_file";
     public static final String READ_BUILD_LOG = "read_build_log";
     public static final String BUILD_PROJECT = "build_project";
+    public static final String CHECK_UI = "check_ui";
 
-    private static final String[] NAMES = {LIST_FILES, READ_FILE, WRITE_FILE, PATCH_FILE, DELETE_FILE, READ_BUILD_LOG, BUILD_PROJECT};
+    private static final String[] NAMES = {LIST_FILES, READ_FILE, WRITE_FILE, PATCH_FILE, DELETE_FILE, READ_BUILD_LOG, BUILD_PROJECT, CHECK_UI};
     private static final Pattern OPEN = Pattern.compile(
-            "<(list_files|read_file|write_file|patch_file|delete_file|read_build_log|build_project)(?=[\\s/>])");
+            "<(list_files|read_file|write_file|patch_file|delete_file|read_build_log|build_project|check_ui)(?=[\\s/>])");
     private static final Pattern ATTR = Pattern.compile("(\\w+)\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)')");
 
     private AiToolParser() {
@@ -209,6 +210,11 @@ public final class AiToolParser {
                 return forHistory ? "(read the build log)" : "🔨 Reading the build log";
             case BUILD_PROJECT:
                 return forHistory ? "(built the project)" : "🔨 Building the project";
+            case CHECK_UI: {
+                String sc = c.attrs.get("screen");
+                String name = sc == null || sc.isEmpty() ? "main" : sc;
+                return forHistory ? "(checked the UI of " + name + ")" : "👀 Checking the UI of `" + name + "`";
+            }
             default:
                 return "";
         }

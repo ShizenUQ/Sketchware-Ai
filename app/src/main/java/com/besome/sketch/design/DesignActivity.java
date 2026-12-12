@@ -342,6 +342,11 @@ public class DesignActivity extends BaseAppCompatActivity implements View.OnClic
         return true;
     }
 
+    /** Path of the APK the last build produced (used by the AI tab's UI preview). */
+    public String getBuiltApkPath() {
+        return q.finalToInstallApkPath;
+    }
+
     private void saveCompileLog(String error) {
         new CompileErrorSaver(sc_id).writeLogsToFile(error);
     }
