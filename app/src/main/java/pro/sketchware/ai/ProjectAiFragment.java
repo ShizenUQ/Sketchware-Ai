@@ -295,11 +295,35 @@ public class ProjectAiFragment extends Fragment {
                 saveChat();
                 scrollToBottom();
             }
-        }, ui::post);
+        }, ui::post).withBuildRunner(this::runBuildFromAgent);
 
         setRunning(true);
         final AiAgent a = agent;
         executor.execute(() -> a.run(snapshot, turnId));
+    }
+
+    /** Runs on the agent thread: starts the real build on the UI thread and waits for it. */
+    private AiBuildBridge.Outcome runBuildFromAgent(java.util.function.BooleanSupplier cancelled, String[] why)
+            throws InterruptedException {
+        final java.util.concurrent.atomic.AtomicBoolean started = new java.util.concurrent.atomic.AtomicBoolean();
+        final java.util.concurrent.CountDownLatch gate = new java.util.concurrent.CountDownLatch(1);
+        ui.post(() -> {
+            try {
+                if (isAdded() && getActivity() instanceof com.besome.sketch.design.DesignActivity) {
+                    started.set(((com.besome.sketch.design.DesignActivity) getActivity()).startBuildForAi());
+                }
+            } finally {
+                gate.countDown();
+            }
+        });
+        if (!gate.await(10, java.util.concurrent.TimeUnit.SECONDS) || !started.get()) {
+            AiBuildBridge.disarm();
+            why[0] = "couldn't start the build (another build is already running?). Wait for it to finish, then call build_project again.";
+            return null;
+        }
+        AiBuildBridge.Outcome o = AiBuildBridge.await(10 * 60 * 1000L, cancelled);
+        if (o == null) AiBuildBridge.disarm();
+        return o;
     }
 
     private final Runnable flushRunnable = () -> {

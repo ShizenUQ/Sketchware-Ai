@@ -329,6 +329,19 @@ public class DesignActivity extends BaseAppCompatActivity implements View.OnClic
      *
      * @param error The error, to be later displayed as text in {@link CompileLogActivity}
      */
+    /**
+     * Used by the AI tab's build_project tool: runs the normal build without installing.
+     * @return false if a build is already running
+     */
+    public boolean startBuildForAi() {
+        if (currentBuildTask != null && !currentBuildTask.canceled && !currentBuildTask.isBuildFinished) return false;
+        pro.sketchware.ai.AiBuildBridge.arm();
+        BuildTask buildTask = new BuildTask(this, null);
+        currentBuildTask = buildTask;
+        buildTask.execute();
+        return true;
+    }
+
     private void saveCompileLog(String error) {
         new CompileErrorSaver(sc_id).writeLogsToFile(error);
     }
@@ -1338,9 +1351,12 @@ public class DesignActivity extends BaseAppCompatActivity implements View.OnClic
                 }
 
                 activity.runOnUiThread(() -> AnalyticsHelper.logExportProject(activity, "debug_apk", activity.sc_id, true));
-                activity.runOnUiThread(() -> {
-                    if (!activity.isFinishing() && !activity.isDestroyed()) activity.installBuiltApk(runTarget);
-                });
+                // a build started by the AI tab only has to compile; installing is the user's call (Run button)
+                if (!pro.sketchware.ai.AiBuildBridge.finishSuccessIfArmed()) {
+                    activity.runOnUiThread(() -> {
+                        if (!activity.isFinishing() && !activity.isDestroyed()) activity.installBuiltApk(runTarget);
+                    });
+                }
                 DB storagePrefs = new DB(activity.getApplicationContext(), StorageConstants.NAME);
                 if (storagePrefs.c(StorageConstants.AUTO_DELETE_ENABLED)
                         && storagePrefs.d(StorageConstants.AUTO_DELETE_AFTER_DAYS) == StorageConstants.BUILD_SUCCESS) {
@@ -1371,18 +1387,22 @@ public class DesignActivity extends BaseAppCompatActivity implements View.OnClic
                     dialog.setPositiveButton(R.string.common_word_dismiss, null);
                     if (!activity.isFinishing() && !activity.isDestroyed()) dialog.show();
                 });
+                pro.sketchware.ai.AiBuildBridge.finish(false, "Missing file or folder: " + e.getMissingFile().getName());
             } catch (zy zy) {
                 activity.runOnUiThread(() -> AnalyticsHelper.logExportProject(activity, "debug_apk", activity.sc_id, false));
                 isBuildFinished = true;
                 activity.saveCompileLog(zy.getMessage());
+                pro.sketchware.ai.AiBuildBridge.finish(false, zy.getMessage());
                 activity.runOnUiThread(activity::showCompileErrorSnackbar);
             } catch (Throwable tr) {
                 activity.runOnUiThread(() -> AnalyticsHelper.logExportProject(activity, "debug_apk", activity.sc_id, false));
                 isBuildFinished = true;
                 LogUtil.e("DesignActivity$BuildTask", "Failed to build project", tr);
                 activity.saveCompileLog(Log.getStackTraceString(tr));
+                pro.sketchware.ai.AiBuildBridge.finish(false, Log.getStackTraceString(tr));
                 activity.runOnUiThread(activity::showCompileErrorSnackbar);
             } finally {
+                pro.sketchware.ai.AiBuildBridge.finish(false, "The build was cancelled or stopped before it finished.");
                 activity.runOnUiThread(this::onPostExecute);
             }
         }

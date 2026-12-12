@@ -52,16 +52,16 @@ public final class AiFileTools {
         public final boolean ok;
         public final String text;
 
-        Result(boolean ok, String text) {
+        public Result(boolean ok, String text) {
             this.ok = ok;
             this.text = text;
         }
 
-        static Result ok(String t) {
+        public static Result ok(String t) {
             return new Result(true, t);
         }
 
-        static Result error(String t) {
+        public static Result error(String t) {
             return new Result(false, "ERROR: " + t);
         }
     }

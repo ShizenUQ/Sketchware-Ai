@@ -13,7 +13,9 @@ import java.util.concurrent.Executor;
  */
 public final class AiAgent {
 
-    public static final int MAX_STEPS = 14;
+    public static final int MAX_STEPS = 24;
+    public static final int MAX_BUILDS = 7;
+    private static final long BUILD_TIMEOUT_MS = 10 * 60 * 1000L;
     private static final int OLD_RESULT_CHARS = 1200;
 
     public interface ChatBackend {
@@ -39,6 +41,8 @@ public final class AiAgent {
     private final AiPrompts.Facts facts;
     private final Callback cb;
     private final Executor ui;
+    private BuildRunner buildRunner;
+    private int builds;
     private volatile boolean cancelled;
 
     public AiAgent(ChatBackend backend, AiWorkspace ws, AiConfig cfg, AiPrompts.Facts facts, Callback cb, Executor ui) {
@@ -48,6 +52,17 @@ public final class AiAgent {
         this.facts = facts;
         this.cb = cb;
         this.ui = ui;
+    }
+
+    /** Starts a real build of the project and returns its outcome (blocking, null = timed out or cancelled). */
+    public interface BuildRunner {
+        /** @return null if the build could not be started, with the reason in {@code why[0]} */
+        AiBuildBridge.Outcome build(java.util.function.BooleanSupplier cancelled, String[] why) throws InterruptedException;
+    }
+
+    public AiAgent withBuildRunner(BuildRunner r) {
+        this.buildRunner = r;
+        return this;
     }
 
     public void cancel() {
@@ -150,6 +165,8 @@ public final class AiAgent {
                     } else if (n >= 3) {
                         loop = true;
                         r = AiFileTools.Result.error("this exact change was already tried " + n + " times. Stop and explain to the user what is blocking you.");
+                    } else if (AiToolParser.BUILD_PROJECT.equals(call.name)) {
+                        r = runBuild();
                     } else {
                         r = tools.run(call);
                     }
@@ -198,6 +215,32 @@ public final class AiAgent {
         final String err = error;
         final boolean wasCancelled = cancelled;
         post(() -> cb.onFinished(err, wasCancelled));
+    }
+
+    private AiFileTools.Result runBuild() {
+        if (buildRunner == null) return AiFileTools.Result.error("building is not available here. Ask the user to tap Run.");
+        if (builds >= MAX_BUILDS) {
+            return AiFileTools.Result.error("build limit reached (" + MAX_BUILDS + " per message). Stop and tell the user what is still failing.");
+        }
+        builds++;
+        try {
+            String[] why = {null};
+            AiBuildBridge.Outcome o = buildRunner.build(() -> cancelled, why);
+            if (o == null) {
+                return AiFileTools.Result.error(why[0] != null ? why[0] : "the build did not finish (timed out or was cancelled).");
+            }
+            if (o.ok) {
+                return AiFileTools.Result.ok("BUILD_SUCCESS. The APK compiled without errors (not installed). "
+                        + "Tell the user to tap Run to install it, unless you still want to improve something.");
+            }
+            String log = AiBuildLog.condense(o.log);
+            return new AiFileTools.Result(false, "BUILD_FAILED (attempt " + builds + " of " + MAX_BUILDS + "). Errors:\n"
+                    + (log.isEmpty() ? "(no details were captured, try read_build_log)" : log)
+                    + "\nFix the cause in the files, then call build_project again.");
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return AiFileTools.Result.error("build interrupted");
+        }
     }
 
     private static int n(Map<String, Integer> seen) {

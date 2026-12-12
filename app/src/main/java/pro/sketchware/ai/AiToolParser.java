@@ -26,10 +26,11 @@ public final class AiToolParser {
     public static final String PATCH_FILE = "patch_file";
     public static final String DELETE_FILE = "delete_file";
     public static final String READ_BUILD_LOG = "read_build_log";
+    public static final String BUILD_PROJECT = "build_project";
 
-    private static final String[] NAMES = {LIST_FILES, READ_FILE, WRITE_FILE, PATCH_FILE, DELETE_FILE, READ_BUILD_LOG};
+    private static final String[] NAMES = {LIST_FILES, READ_FILE, WRITE_FILE, PATCH_FILE, DELETE_FILE, READ_BUILD_LOG, BUILD_PROJECT};
     private static final Pattern OPEN = Pattern.compile(
-            "<(list_files|read_file|write_file|patch_file|delete_file|read_build_log)(?=[\\s/>])");
+            "<(list_files|read_file|write_file|patch_file|delete_file|read_build_log|build_project)(?=[\\s/>])");
     private static final Pattern ATTR = Pattern.compile("(\\w+)\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)')");
 
     private AiToolParser() {
@@ -206,6 +207,8 @@ public final class AiToolParser {
                 return forHistory ? "(deleted " + p + ")" : "🗑️ Deleting `" + p + "`";
             case READ_BUILD_LOG:
                 return forHistory ? "(read the build log)" : "🔨 Reading the build log";
+            case BUILD_PROJECT:
+                return forHistory ? "(built the project)" : "🔨 Building the project";
             default:
                 return "";
         }
