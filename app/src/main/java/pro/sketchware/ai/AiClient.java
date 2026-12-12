@@ -26,7 +26,7 @@ import okhttp3.ResponseBody;
  * Talks to OpenAI-compatible, Anthropic and Gemini APIs with streaming.
  * All methods block: call them from a background thread.
  */
-public class AiClient {
+public class AiClient implements AiAgent.ChatBackend {
 
     public interface StreamListener {
         void onDelta(String text);
@@ -47,6 +47,7 @@ public class AiClient {
     private volatile Call currentCall;
     private volatile boolean cancelled;
 
+    @Override
     public void cancel() {
         cancelled = true;
         Call c = currentCall;
@@ -55,6 +56,7 @@ public class AiClient {
 
     // ------------------------------------------------------------------ chat
 
+    @Override
     public void chat(AiConfig cfg, List<AiMessage> history, StreamListener listener) {
         cancelled = false;
         try {
@@ -84,7 +86,7 @@ public class AiClient {
     private static List<AiMessage> clean(List<AiMessage> history) {
         List<AiMessage> out = new ArrayList<>();
         for (AiMessage m : history) {
-            if (m.error || m.content == null || m.content.trim().isEmpty()) continue;
+            if (m.error || m.isLocalOnly() || m.content == null || m.content.trim().isEmpty()) continue;
             // merge same-role neighbours (Anthropic/Gemini require alternating turns)
             if (!out.isEmpty() && out.get(out.size() - 1).role.equals(m.role)) {
                 AiMessage last = out.get(out.size() - 1);

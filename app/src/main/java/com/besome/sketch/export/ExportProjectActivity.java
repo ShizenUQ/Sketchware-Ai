@@ -323,6 +323,7 @@ public class ExportProjectActivity extends BaseAppCompatActivity {
             project_metadata.a(iCVar, hCVar, eCVar, yq.ExportType.ANDROID_STUDIO);
             builder.buildBuiltInLibraryInformation();
             project_metadata.b(hCVar, eCVar, iCVar, builder.getBuiltInLibraryManager());
+            pro.sketchware.ai.AiProject.applyOverlay(project_metadata);
 
             if (MapUtils.a(lC.b(sc_id), "custom_icon")) {
                 project_metadata.aa(wq.e() + File.separator + sc_id + File.separator + "mipmaps");
@@ -665,6 +666,7 @@ public class ExportProjectActivity extends BaseAppCompatActivity {
                 project_metadata.a(iCVar, hCVar, eCVar, exportType);
                 builder.buildBuiltInLibraryInformation();
                 project_metadata.b(hCVar, eCVar, iCVar, builder.getBuiltInLibraryManager());
+            pro.sketchware.ai.AiProject.applyOverlay(project_metadata);
                 if (canceled) {
                     cancel(true);
                     return;

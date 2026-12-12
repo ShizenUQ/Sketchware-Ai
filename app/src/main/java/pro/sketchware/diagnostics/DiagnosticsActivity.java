@@ -29,7 +29,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import pro.sketchware.R;
-import pro.sketchware.ai.AiChatActivity;
+import pro.sketchware.ai.AiChatStore;
 
 public class DiagnosticsActivity extends AppCompatActivity {
 
@@ -151,12 +151,11 @@ public class DiagnosticsActivity extends AppCompatActivity {
                 .setView(sv)
                 .setPositiveButton("Copy", (d, w) -> copy(report))
                 .setNeutralButton("Ask AI", (d, w) -> {
-                    Intent i = new Intent(this, AiChatActivity.class);
-                    i.putExtra(AiChatActivity.EXTRA_PREFILL,
-                            "This error happened inside the Sketchware AI app (a fork of Sketchware Pro). "
-                                    + "Explain what went wrong and how to fix it in the app's source code.\n\n"
-                                    + report);
-                    startActivity(i);
+                    String ask = "This error happened inside the Sketchware AI app (a fork of Sketchware Pro). "
+                            + "Explain what went wrong and how to fix it.\n\n" + report;
+                    AiChatStore.pendingPrefill = ask;
+                    copy(ask);
+                    Toast.makeText(this, "Copied. Open a project's AI tab and it will be pre-filled.", Toast.LENGTH_LONG).show();
                 })
                 .setNegativeButton("Delete", (d, w) -> {
                     Diagnostics.delete(this, e.time);

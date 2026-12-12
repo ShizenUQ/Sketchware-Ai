@@ -27,7 +27,6 @@ import dev.chrisbanes.insetter.Side;
 import mod.hilal.saif.activities.tools.AppSettings;
 import pro.sketchware.R;
 import pro.sketchware.activities.about.AboutActivity;
-import pro.sketchware.ai.AiChatActivity;
 import pro.sketchware.ai.AiSettingsActivity;
 import pro.sketchware.diagnostics.DiagnosticsActivity;
 import pro.sketchware.activities.main.activities.MainActivity;
@@ -90,9 +89,7 @@ public class MainDrawer extends NavigationView {
 
     private void initializeDrawerItems(@IdRes int id) {
         Activity activity = unwrap(getContext());
-        if (id == R.id.ai_chat) {
-            activity.startActivity(new Intent(activity, AiChatActivity.class));
-        } else if (id == R.id.ai_settings) {
+        if (id == R.id.ai_settings) {
             activity.startActivity(new Intent(activity, AiSettingsActivity.class));
         } else if (id == R.id.diagnostics) {
             activity.startActivity(new Intent(activity, DiagnosticsActivity.class));

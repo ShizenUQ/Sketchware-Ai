@@ -10,6 +10,23 @@ public class AiMessage {
     public transient boolean streaming;
     /** UI only: reply failed, content holds the error. Not sent back to the AI. */
     public boolean error;
+    /** null = normal chat message. Others: "tool_result" (IDE feedback to the AI), "changes" (file list + Undo), "notice". */
+    public String kind;
+    /** For kind "changes": id of the undo journal. */
+    public String undoId;
+    /** For kind "tool_result": short line shown in the chat instead of the full result. */
+    public String summary;
+    /** For kind "changes": the user already undid it. */
+    public boolean undone;
+
+    public static final String KIND_TOOL_RESULT = "tool_result";
+    public static final String KIND_CHANGES = "changes";
+    public static final String KIND_NOTICE = "notice";
+
+    /** True for messages that are shown in the chat but never sent to the AI. */
+    public boolean isLocalOnly() {
+        return KIND_CHANGES.equals(kind) || KIND_NOTICE.equals(kind);
+    }
 
     public AiMessage() {
     }

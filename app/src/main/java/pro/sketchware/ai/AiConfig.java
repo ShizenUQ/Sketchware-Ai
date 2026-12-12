@@ -65,6 +65,17 @@ public final class AiConfig {
     public String systemPrompt = DEFAULT_SYSTEM_PROMPT;
     public int maxTokens = 8192;
 
+    public AiConfig copy() {
+        AiConfig c = new AiConfig();
+        c.provider = provider;
+        c.baseUrl = baseUrl;
+        c.model = model;
+        c.apiKey = apiKey;
+        c.systemPrompt = systemPrompt;
+        c.maxTokens = maxTokens;
+        return c;
+    }
+
     public boolean isReady() {
         return !apiKey.isEmpty() && !model.isEmpty() && !baseUrl.isEmpty();
     }

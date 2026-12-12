@@ -597,7 +597,7 @@ public class DesignActivity extends BaseAppCompatActivity implements View.OnClic
         xmlLayoutOrientation = binding.imgOrientation;
         viewPager = binding.viewpager;
         viewPager.setAdapter(new ViewPagerAdapter(getSupportFragmentManager()));
-        viewPager.setOffscreenPageLimit(3);
+        viewPager.setOffscreenPageLimit(4);
         viewPager.addOnPageChangeListener(new ViewPager.OnPageChangeListener() {
 
             @Override
@@ -632,7 +632,7 @@ public class DesignActivity extends BaseAppCompatActivity implements View.OnClic
                             eventTabAdapter.refreshEvents();
                         }
                     }
-                } else {
+                } else if (position == 2) {
                     bottomMenu.findItem(7).setVisible(false);
                     if (viewTabAdapter != null) {
                         xmlLayoutOrientation.setImageResource(R.drawable.ic_mtrl_code);
@@ -640,6 +640,13 @@ public class DesignActivity extends BaseAppCompatActivity implements View.OnClic
                         if (componentTabAdapter != null) {
                             componentTabAdapter.refreshData();
                         }
+                    }
+                } else {
+                    // AI tab
+                    bottomMenu.findItem(7).setVisible(false);
+                    if (viewTabAdapter != null) {
+                        xmlLayoutOrientation.setImageResource(R.drawable.ic_mtrl_code);
+                        viewTabAdapter.showHidePropertyView(false);
                     }
                 }
                 refresh();
@@ -652,6 +659,9 @@ public class DesignActivity extends BaseAppCompatActivity implements View.OnClic
         });
         viewPager.getAdapter().notifyDataSetChanged();
         binding.tabLayout.setupWithViewPager(viewPager);
+        if (new pro.sketchware.ai.AiProject(sc_id).isAiProject() && savedInstanceState == null) {
+            viewPager.setCurrentItem(3);
+        }
 
         IntentFilter filter = new IntentFilter(BuildTask.ACTION_CANCEL_BUILD);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -1253,6 +1263,7 @@ public class DesignActivity extends BaseAppCompatActivity implements View.OnClic
                 q.a(libraryManager, fileManager, dataManager);
                 builder.buildBuiltInLibraryInformation();
                 q.b(fileManager, dataManager, libraryManager, builder.getBuiltInLibraryManager());
+                pro.sketchware.ai.AiProject.applyOverlay(q);
                 q.f();
                 q.e();
 
@@ -1651,12 +1662,13 @@ public class DesignActivity extends BaseAppCompatActivity implements View.OnClic
             labels = new String[]{
                     Helper.getResString(R.string.common_word_view),
                     Helper.getResString(R.string.property_group_event),
-                    Helper.getResString(R.string.common_word_component)};
+                    Helper.getResString(R.string.common_word_component),
+                    "AI"};
         }
 
         @Override
         public int getCount() {
-            return 3;
+            return 4;
         }
 
         @Override
@@ -1672,7 +1684,7 @@ public class DesignActivity extends BaseAppCompatActivity implements View.OnClic
                 viewTabAdapter = (ViewEditorFragment) fragment;
             } else if (position == 1) {
                 eventTabAdapter = (rs) fragment;
-            } else {
+            } else if (position == 2) {
                 componentTabAdapter = (br) fragment;
             }
 
@@ -1685,7 +1697,9 @@ public class DesignActivity extends BaseAppCompatActivity implements View.OnClic
             if (position == 0) {
                 return new ViewEditorFragment();
             } else {
-                return position == 1 ? new rs() : new br();
+                if (position == 1) return new rs();
+                if (position == 2) return new br();
+                return pro.sketchware.ai.ProjectAiFragment.newInstance(sc_id);
             }
         }
     }

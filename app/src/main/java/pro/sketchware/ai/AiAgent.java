@@ -1,0 +1,263 @@
+package pro.sketchware.ai;
+
+import java.io.File;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.Executor;
+
+/**
+ * Runs one user request to completion: ask the AI, run the tools it asks for, send the results back, repeat.
+ * {@link #run} blocks, so call it from a background thread. All callbacks go through {@code ui}.
+ */
+public final class AiAgent {
+
+    public static final int MAX_STEPS = 14;
+    private static final int OLD_RESULT_CHARS = 1200;
+
+    public interface ChatBackend {
+        void chat(AiConfig cfg, List<AiMessage> history, AiClient.StreamListener listener);
+
+        void cancel();
+    }
+
+    public interface Callback {
+        /** A new message should appear in the chat (it may still be streaming). */
+        void onAdd(AiMessage m);
+
+        /** Content of a streaming message changed. */
+        void onUpdate(AiMessage m);
+
+        /** Turn is over. error = null on success. */
+        void onFinished(String error, boolean cancelled);
+    }
+
+    private final ChatBackend backend;
+    private final AiWorkspace ws;
+    private final AiConfig cfg;
+    private final AiPrompts.Facts facts;
+    private final Callback cb;
+    private final Executor ui;
+    private volatile boolean cancelled;
+
+    public AiAgent(ChatBackend backend, AiWorkspace ws, AiConfig cfg, AiPrompts.Facts facts, Callback cb, Executor ui) {
+        this.backend = backend;
+        this.ws = ws;
+        this.cfg = cfg;
+        this.facts = facts;
+        this.cb = cb;
+        this.ui = ui;
+    }
+
+    public void cancel() {
+        cancelled = true;
+        backend.cancel();
+    }
+
+    /**
+     * @param chat   the whole chat so far, the last message being the user's new request
+     * @param turnId unique id used for the undo journal
+     */
+    public void run(List<AiMessage> chat, String turnId) {
+        AiFileTools.Journal journal = new AiFileTools.Journal();
+        AiFileTools tools = new AiFileTools(ws, journal);
+        List<AiMessage> send = compact(chat);
+        String error = null;
+        Map<String, Integer> seen = new HashMap<>();
+
+        try {
+            for (int step = 0; step < MAX_STEPS && !cancelled; step++) {
+                AiConfig c = cfg.copy();
+                String notes = readNotes();
+                c.systemPrompt = AiPrompts.build(facts, tools.allFiles(), notes);
+
+                final AiMessage reply = new AiMessage(AiMessage.ASSISTANT, "");
+                reply.streaming = true;
+                post(() -> cb.onAdd(reply));
+
+                final StringBuilder text = new StringBuilder();
+                final String[] fail = {null};
+                backend.chat(c, new ArrayList<>(send), new AiClient.StreamListener() {
+                    @Override
+                    public void onDelta(String t) {
+                        text.append(t);
+                        final String snap = text.toString();
+                        post(() -> {
+                            reply.content = snap;
+                            cb.onUpdate(reply);
+                        });
+                    }
+
+                    @Override
+                    public void onDone(int in, int out) {
+                    }
+
+                    @Override
+                    public void onError(String message) {
+                        fail[0] = message;
+                    }
+                });
+
+                String full = text.toString();
+                List<AiToolParser.Call> calls = AiToolParser.parse(full);
+                String kept = AiToolParser.cutAfterLastCall(full, calls);
+
+                if (fail[0] != null && !cancelled) {
+                    final String msg = fail[0];
+                    post(() -> {
+                        reply.streaming = false;
+                        reply.error = true;
+                        reply.content = kept.isEmpty() ? msg : kept + "\n\n" + msg;
+                        cb.onUpdate(reply);
+                    });
+                    error = msg;
+                    break;
+                }
+
+                final String shown = kept;
+                final boolean empty = shown.trim().isEmpty();
+                post(() -> {
+                    reply.streaming = false;
+                    reply.content = shown;
+                    cb.onUpdate(reply);
+                });
+                if (cancelled) break;
+                if (empty) {
+                    error = "The AI returned an empty reply.";
+                    post(() -> {
+                        reply.error = true;
+                        reply.content = "The AI returned an empty reply.";
+                        cb.onUpdate(reply);
+                    });
+                    break;
+                }
+                send.add(new AiMessage(AiMessage.ASSISTANT, shown));
+
+                if (calls.isEmpty()) break; // finished: plain answer
+
+                // ---- run tools
+                StringBuilder results = new StringBuilder("[TOOL RESULTS — from the IDE]\n");
+                StringBuilder summary = new StringBuilder();
+                boolean loop = false;
+                for (AiToolParser.Call call : calls) {
+                    String sig = call.signature();
+                    int n = seen.merge(sig, 1, Integer::sum);
+                    AiFileTools.Result r;
+                    if (n >= 3 && !call.name.equals(AiToolParser.WRITE_FILE) && !call.name.equals(AiToolParser.PATCH_FILE)) {
+                        loop = true;
+                        r = AiFileTools.Result.error("you already did exactly this " + n + " times. Stop repeating it and do something different, or finish.");
+                    } else if (n >= 3) {
+                        loop = true;
+                        r = AiFileTools.Result.error("this exact change was already tried " + n + " times. Stop and explain to the user what is blocking you.");
+                    } else {
+                        r = tools.run(call);
+                    }
+                    if (r.ok && (call.name.equals(AiToolParser.WRITE_FILE) || call.name.equals(AiToolParser.PATCH_FILE)
+                            || call.name.equals(AiToolParser.DELETE_FILE))) {
+                        seen.clear(); // state changed, re-reading is legitimate again
+                    }
+                    results.append("\n### ").append(AiToolParser.summary(call, true)).append('\n').append(r.text).append('\n');
+                    if (summary.length() > 0) summary.append('\n');
+                    summary.append(r.ok ? "✓ " : "✗ ").append(firstLine(r.text));
+                }
+                results.append("\nContinue the task. If everything is done, give the user a short summary and use no more tools.");
+
+                final AiMessage tr = new AiMessage(AiMessage.USER, results.toString());
+                tr.kind = AiMessage.KIND_TOOL_RESULT;
+                if (tr.content.length() > 6000) tr.content = tr.content.substring(0, 6000) + "\n… (shortened in the saved chat)";
+                tr.summary = summary.toString();
+                send.add(new AiMessage(AiMessage.USER, results.toString()));
+                post(() -> cb.onAdd(tr));
+
+                if (loop && n(seen) >= 5) {
+                    error = "Stopped: the AI kept repeating the same action.";
+                    break;
+                }
+                if (step == MAX_STEPS - 1) {
+                    error = "Stopped after " + MAX_STEPS + " steps. Send a message to let it continue.";
+                }
+            }
+        } catch (Throwable t) {
+            error = "Agent error: " + t;
+        }
+
+        // ---- changes + undo
+        if (!journal.isEmpty()) {
+            String undoId = turnId;
+            try {
+                AiFileTools.saveJournal(ws.undoDir(), undoId, journal);
+                final AiMessage ch = new AiMessage(AiMessage.ASSISTANT, journal.summary());
+                ch.kind = AiMessage.KIND_CHANGES;
+                ch.undoId = undoId;
+                post(() -> cb.onAdd(ch));
+            } catch (Exception e) {
+                error = error != null ? error : "Files changed but Undo could not be saved: " + e.getMessage();
+            }
+        }
+        final String err = error;
+        final boolean wasCancelled = cancelled;
+        post(() -> cb.onFinished(err, wasCancelled));
+    }
+
+    private static int n(Map<String, Integer> seen) {
+        int max = 0;
+        for (int v : seen.values()) max = Math.max(max, v);
+        return max;
+    }
+
+    private String readNotes() {
+        File f = ws.topFile("PROJECT.md");
+        if (f == null || !f.isFile()) return "";
+        try {
+            return AiFileTools.readText(f);
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    private void post(Runnable r) {
+        ui.execute(r);
+    }
+
+    private static String firstLine(String s) {
+        int i = s.indexOf('\n');
+        String l = i < 0 ? s : s.substring(0, i);
+        return l.length() > 140 ? l.substring(0, 140) + "…" : l;
+    }
+
+    /**
+     * Messages to send to the AI. Everything before the user's newest request is shrunk:
+     * finished tool tags become plain notes (so the AI doesn't copy placeholders) and old tool results are cut.
+     */
+    static List<AiMessage> compact(List<AiMessage> chat) {
+        int lastUser = -1;
+        for (int i = chat.size() - 1; i >= 0; i--) {
+            AiMessage m = chat.get(i);
+            if (m.isUser() && m.kind == null && !m.error) {
+                lastUser = i;
+                break;
+            }
+        }
+        List<AiMessage> out = new ArrayList<>();
+        for (int i = 0; i < chat.size(); i++) {
+            AiMessage m = chat.get(i);
+            if (m.error || m.isLocalOnly() || m.content == null || m.content.trim().isEmpty()) continue;
+            String content = m.content;
+            if (i < lastUser) {
+                if (!m.isUser()) {
+                    content = AiToolParser.toHistory(content);
+                } else if (AiMessage.KIND_TOOL_RESULT.equals(m.kind) && content.length() > OLD_RESULT_CHARS) {
+                    content = content.substring(0, OLD_RESULT_CHARS) + "\n… (old result cut)";
+                }
+            }
+            if (!out.isEmpty() && out.get(out.size() - 1).role.equals(m.role)) {
+                AiMessage last = out.get(out.size() - 1);
+                out.set(out.size() - 1, new AiMessage(last.role, last.content + "\n\n" + content));
+            } else {
+                out.add(new AiMessage(m.role, content));
+            }
+        }
+        return out;
+    }
+}

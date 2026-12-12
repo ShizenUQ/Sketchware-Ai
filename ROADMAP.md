@@ -25,16 +25,19 @@ Package: `pro.sketchware.ai` (installs next to original Sketchware Pro).
 - API keys + storage paths scrubbed from reports, all local
 - New features log with: `Diagnostics.error("Feature", "message", throwable_or_detail)`
 
-## Phase 3 — AI Project type + file tools
-- New project type "AI Project": plain `app/src/main/{java,res,assets}` + AndroidManifest
-- Skips block codegen (Jx / Ox / Lx), goes straight to AAPT2 → ECJ/Kotlin → D8 → sign
-- AI tools: list_files, read_file, write_file, patch_file, delete_file
-- Diff preview (accept / reject), snapshot before every AI turn + undo
-- Starter templates that already compile (blank, list, tabs, WebView)
-- Auto system prompt: Java level, minSdk/targetSdk, available libs, file tree, PROJECT.md
+## Phase 3 — AI inside each project  ✅
+- New 4th tab "AI" in every project (next to View / Event / Component); chat is saved per project
+- AI tools: list_files, read_file, write_file, patch_file, delete_file, read_build_log (text tags, works with every provider)
+- Safe editing: patches must match exactly one place, atomic, lint warnings (brackets, class/file name, XML), per-turn Undo
+- "AI Project" type (More → Make AI project): the AI owns java/res/assets/AndroidManifest.xml; Run builds those instead of the blocks. Reversible
+- Block projects: AI edits only the custom Java / Resource / Assets files (blocks stay untouched)
+- Auto system prompt: Java level, minSdk, AppCompat/Material, file tree, PROJECT.md notes
+- Per-project model override; API key/provider stay in AI Settings
+- Buttons: Files (view), Undo last, Fix build (feeds last compile log)
+- Later: live layout preview, diff preview before applying
 
 ## Phase 4 — Build → error → fix loop
-- `build` + `read_build_log` tools
+- `build` tool (AI taps Run itself); read_build_log already exists
 - Parse ECJ / AAPT2 errors (file, line, message), send only errors + nearby code
 - Auto retry max ~5, stop if same error twice
 - Compile logs passed via file, not Intent (fixes TransactionTooLargeException)
