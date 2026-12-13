@@ -33,7 +33,9 @@ public final class AiThinking {
         String m = model.toLowerCase(Locale.ROOT);
         boolean pro = m.contains("pro");
         JsonObject cfg = new JsonObject();
-        if (m.contains("gemini-3")) {
+        java.util.regex.Matcher gv = java.util.regex.Pattern.compile("gemini-(\\d+)").matcher(m);
+        int major = gv.find() ? Integer.parseInt(gv.group(1)) : 0;
+        if (major >= 3) {
             // Gemini 3: levels. Pro can't go below "low".
             cfg.addProperty("thinkingLevel", level.equals(HIGH) ? "high" : level.equals(OFF) && !pro ? "minimal" : "low");
             if (!(level.equals(OFF) && !pro)) cfg.addProperty("includeThoughts", true);

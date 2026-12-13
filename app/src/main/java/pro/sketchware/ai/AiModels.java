@@ -4,6 +4,8 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /** Helpers for the model list fetched from a provider. Pure Java. */
 public final class AiModels {
@@ -58,9 +60,21 @@ public final class AiModels {
         boolean onlyGemini = true;
         for (String m : models) if (!m.toLowerCase(Locale.ROOT).contains("gemini")) { onlyGemini = false; break; }
         if (onlyGemini) {
-            for (String want : new String[]{"gemini-2.5-flash", "gemini-flash-latest", "gemini-2.5-pro"}) {
-                if (models.contains(want)) return want;
+            String best = null;
+            double bestVer = -1;
+            for (String m : models) {
+                String l = m.toLowerCase(Locale.ROOT);
+                if (!l.contains("flash") || l.contains("lite") || l.contains("preview")) continue;
+                Matcher vm = Pattern.compile("gemini-(\\d+(?:\\.\\d+)?)").matcher(l);
+                if (vm.find()) {
+                    double v = Double.parseDouble(vm.group(1));
+                    if (v > bestVer) {
+                        bestVer = v;
+                        best = m;
+                    }
+                }
             }
+            if (best != null) return best;
         }
         for (String want : PREFER) {
             List<String> hits = new ArrayList<>();
@@ -92,7 +106,16 @@ public final class AiModels {
         if (l.contains("401") || l.contains("invalid api key") || l.contains("incorrect api key") || l.contains("unauthorized")
                 || l.contains("api key not valid") || l.contains("authentication")) return "Key rejected (check the key and provider)";
         if (l.contains("403") || l.contains("permission")) return "Key has no permission for this API";
-        if (l.contains("404")) return "Wrong base URL (404)";
+        if (l.contains("404")) {
+            // Google says e.g. "models/x is no longer available" - show that, it is not a URL problem
+            if (l.contains("model")) {
+                String d = m.replaceFirst("(?s)^HTTP 404:\\s*", "");
+                int nl2 = d.indexOf('\n');
+                if (nl2 > 0) d = d.substring(0, nl2);
+                return "Model problem (404): " + (d.length() > 160 ? d.substring(0, 160) + "…" : d);
+            }
+            return "Wrong base URL (404)";
+        }
         if (l.contains("429") || l.contains("resource_exhausted") || l.contains("quota")) {
             if (l.contains("perday") || l.contains("per day") || l.contains("daily")) return "Daily free limit used up for this model";
             if (l.contains("limit: 0")) return "No free quota for this model";

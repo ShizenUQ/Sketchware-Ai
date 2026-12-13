@@ -178,7 +178,9 @@ public final class AiAgent {
                     if (cancelled) break;
                 }
 
-                String full = text.toString();
+                String raw = text.toString();
+                final boolean fakeResults = AiToolParser.fakeResultsAt(raw) >= 0;
+                String full = AiToolParser.stripFakeResults(raw); // the IDE alone writes tool results
                 List<AiToolParser.Call> calls = AiToolParser.parse(full);
                 String kept = AiToolParser.cutAfterLastCall(full, calls);
 
@@ -213,6 +215,14 @@ public final class AiAgent {
                 }
                 send.add(new AiMessage(AiMessage.ASSISTANT, shown));
 
+                if (calls.isEmpty() && fakeResults && fakeNudges < 2) {
+                    // the model pretended to run tools: don't believe it, make it do the real thing
+                    fakeNudges++;
+                    send.add(new AiMessage(AiMessage.USER, "[IDE NOTICE] Your last reply contained text that looked like tool results. "
+                            + "Nothing was run. Never write tool results yourself: output the tool tag, then STOP and wait for the IDE's reply. "
+                            + "Do now what you intended, with real tool tags."));
+                    continue;
+                }
                 if (calls.isEmpty()) break; // finished: plain answer
 
                 // ---- run tools
@@ -297,6 +307,12 @@ public final class AiAgent {
         if (builds >= MAX_BUILDS) {
             return AiFileTools.Result.error("build limit reached (" + MAX_BUILDS + " per message). Stop and tell the user what is still failing.");
         }
+        String pre = AiPrecheck.run(ws);
+        if (!pre.isEmpty()) {
+            // caught for free, no 40-second build wasted
+            return AiFileTools.Result.error("PRECHECK_FAILED (no build was run). Fix these first:\n" + pre
+                    + "\nUse only ids/resources that exist, or add them. Then call build_project again.");
+        }
         builds++;
         try {
             String[] why = {null};
@@ -356,6 +372,7 @@ public final class AiAgent {
     }
 
     private long paceMs = 0, lastRequestAt = 0;
+    private int fakeNudges = 0;
 
     /** What the server literally said (first ~220 chars), so the user can see the real reason. */
     static String rawDetail(String err) {

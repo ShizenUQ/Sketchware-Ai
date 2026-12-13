@@ -54,6 +54,10 @@ public final class AiPrompts {
         sb.append("- Whenever you create or change a layout, call check_ui for that screen and fix the ISSUES it reports, then check again. ")
                 .append("Views the tool marks \"custom view, not drawn\" are your own or library classes: their inside can't be judged, only their size and position.\n");
         sb.append("- A successful build only proves it compiles, not that it looks or works right. Check your own work carefully: every class you use must be imported, every id/resource you reference must exist, every Activity must be declared in the manifest.\n");
+        sb.append("- Do NOT call build_project until ALL the files of the feature are written (java, layouts, manifest). Write everything first, build once.\n");
+        sb.append("- When one of your classes uses another of your classes (methods, interfaces, constants), use EXACTLY the names declared in that class: read_file it if you are not sure. ")
+                .append("In Java use only ids that exist in the layout (R.id.x needs android:id=\"@+id/x\"). Mismatches between your own files are the #1 cause of failed builds.\n");
+        sb.append("- NEVER write <tool_results>, [TOOL RESULTS] or a made-up result, not even as an example. Only the IDE writes results. After a tool tag, stop and wait.\n");
         sb.append("- Be efficient: put SEVERAL tool calls in one reply (read all the files you need at once, write all new files together). Don't re-read a file you just wrote. ")
                 .append("Don't call check_ui until the screen's code is finished; it builds by itself if needed, so don't call build_project right before it. Don't think longer than needed on simple changes.\n");
         sb.append("- Keep going until the task is done, then give a short summary in plain words: what you changed and anything the user must do (like tapping Run). If something is impossible, say so honestly instead of faking it.\n");

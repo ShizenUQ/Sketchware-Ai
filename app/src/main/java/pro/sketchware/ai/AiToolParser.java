@@ -153,6 +153,21 @@ public final class AiToolParser {
     }
 
     /** Text up to the end of the last tool call. Anything after it is the model imagining results. */
+    private static final Pattern FAKE_RESULTS = Pattern.compile("(?i)</?tool_results?\\b|\\[TOOL RESULTS");
+
+    /** Index where the model started writing fake tool results itself (they are only ever written by the IDE), or -1. */
+    public static int fakeResultsAt(String text) {
+        if (text == null) return -1;
+        Matcher m = FAKE_RESULTS.matcher(text);
+        return m.find() ? m.start() : -1;
+    }
+
+    /** Everything from the first fake tool result on is invented by the model and thrown away. */
+    public static String stripFakeResults(String text) {
+        int i = fakeResultsAt(text);
+        return i < 0 ? text : text.substring(0, i).replaceAll("\\s+$", "");
+    }
+
     public static String cutAfterLastCall(String text, List<Call> calls) {
         if (calls.isEmpty()) return text;
         Call last = calls.get(calls.size() - 1);
@@ -173,6 +188,7 @@ public final class AiToolParser {
 
     private static String rewrite(String text, boolean forHistory) {
         if (text == null || text.isEmpty()) return "";
+        text = stripFakeResults(text);
         List<Call> calls = parse(text);
         if (calls.isEmpty()) return text;
         StringBuilder sb = new StringBuilder();
