@@ -1,13 +1,21 @@
 package pro.sketchware.ai;
 
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.Editable;
+import android.text.TextWatcher;
+import android.view.View;
+import android.widget.ArrayAdapter;
 import android.widget.EditText;
+import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.appcompat.widget.Toolbar;
 
 import com.google.android.material.button.MaterialButton;
+import com.google.android.material.color.MaterialColors;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.textfield.MaterialAutoCompleteTextView;
 
@@ -19,15 +27,29 @@ import java.util.concurrent.Executors;
 import pro.sketchware.R;
 import pro.sketchware.diagnostics.Diagnostics;
 
+/** Provider + API key + model. Paste the key and the model list loads by itself. */
 public class AiSettingsActivity extends AppCompatActivity {
+
+    private static final String CUSTOM = "Custom (OpenAI-compatible URL)";
+    private static final long KEY_DEBOUNCE_MS = 700;
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private final AiClient client = new AiClient();
+    private final Handler ui = new Handler(Looper.getMainLooper());
 
-    private MaterialAutoCompleteTextView providerInput;
-    private EditText baseUrlInput, apiKeyInput, modelInput, maxTokensInput, systemPromptInput;
-    private MaterialButton testButton, fetchButton;
+    private MaterialAutoCompleteTextView providerInput, modelInput;
+    private MaterialAutoCompleteTextView thinkingInput;
+    private String thinking = AiThinking.LOW;
+    private EditText baseUrlInput, apiKeyInput, maxTokensInput, systemPromptInput;
+    private TextView keyStatus;
+    private MaterialButton testButton, advancedToggle;
+    private View advancedBox;
+
     private AiConfig.Provider provider = AiConfig.Provider.OPENAI;
+    private String[] presetLabels;
+    private int fetchGeneration;
+
+    private final Runnable debouncedFetch = () -> fetchModels(false);
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -43,72 +65,125 @@ public class AiSettingsActivity extends AppCompatActivity {
         toolbar.setNavigationOnClickListener(v -> finish());
 
         providerInput = findViewById(R.id.provider_input);
+        modelInput = findViewById(R.id.model_input);
         baseUrlInput = findViewById(R.id.base_url_input);
         apiKeyInput = findViewById(R.id.api_key_input);
-        modelInput = findViewById(R.id.model_input);
         maxTokensInput = findViewById(R.id.max_tokens_input);
+        thinkingInput = findViewById(R.id.thinking_input);
         systemPromptInput = findViewById(R.id.system_prompt_input);
+        keyStatus = findViewById(R.id.key_status);
         testButton = findViewById(R.id.test_button);
-        fetchButton = findViewById(R.id.fetch_models_button);
+        advancedToggle = findViewById(R.id.advanced_toggle);
+        advancedBox = findViewById(R.id.advanced_box);
 
-        AiConfig.Provider[] providers = AiConfig.Provider.values();
-        String[] labels = new String[providers.length];
-        for (int i = 0; i < providers.length; i++) labels[i] = providers[i].label;
-        providerInput.setSimpleItems(labels);
-        providerInput.setOnItemClickListener((parent, view, pos, id) -> {
-            AiConfig.Provider old = provider;
-            provider = providers[pos];
-            // swap the URL if it's empty or still the default of the old provider
-            String url = baseUrlInput.getText().toString().trim();
-            if (url.isEmpty() || url.equals(defaultUrl(old))) baseUrlInput.setText(defaultUrl(provider));
-        });
+        presetLabels = new String[AiConfig.PRESETS.length + 1];
+        for (int i = 0; i < AiConfig.PRESETS.length; i++) presetLabels[i] = AiConfig.PRESETS[i][0];
+        presetLabels[presetLabels.length - 1] = CUSTOM;
+        providerInput.setSimpleItems(presetLabels);
+        providerInput.setOnItemClickListener((parent, view, pos, id) -> onProviderPicked(pos));
 
         AiConfig cfg = AiConfig.load(this);
         provider = cfg.provider;
-        providerInput.setText(provider.label, false);
         baseUrlInput.setText(cfg.baseUrl);
         apiKeyInput.setText(cfg.apiKey);
-        modelInput.setText(cfg.model);
+        modelInput.setText(cfg.model, false);
+        thinking = AiThinking.normalize(cfg.thinking);
+        thinkingInput.setSimpleItems(AiThinking.LABELS);
+        thinkingInput.setText(AiThinking.label(thinking), false);
+        thinkingInput.setOnItemClickListener((parent, view, pos, id) -> thinking = AiThinking.LEVELS[pos]);
         maxTokensInput.setText(String.valueOf(cfg.maxTokens));
-        systemPromptInput.setText(cfg.systemPrompt);
+        String sp = cfg.systemPrompt == null ? "" : cfg.systemPrompt;
+        systemPromptInput.setText(sp.trim().equals(AiConfig.DEFAULT_SYSTEM_PROMPT.trim()) ? "" : sp);
+        providerInput.setText(presetLabels[presetIndex(cfg.provider, cfg.baseUrl)], false);
+        setStatus(cfg.apiKey.isEmpty() ? "Pick a provider and paste your API key" : "", 0);
 
-        findViewById(R.id.presets_button).setOnClickListener(v -> showPresets());
-        findViewById(R.id.reset_prompt_button).setOnClickListener(v ->
-                systemPromptInput.setText(AiConfig.DEFAULT_SYSTEM_PROMPT));
-        fetchButton.setOnClickListener(v -> fetchModels());
+        advancedToggle.setOnClickListener(v -> {
+            boolean show = advancedBox.getVisibility() != View.VISIBLE;
+            advancedBox.setVisibility(show ? View.VISIBLE : View.GONE);
+            advancedToggle.setText(show ? "Advanced ▴" : "Advanced ▾");
+        });
+
+        apiKeyInput.addTextChangedListener(new SimpleWatcher() {
+            @Override
+            public void afterTextChanged(Editable s) {
+                ui.removeCallbacks(debouncedFetch);
+                if (s.toString().trim().length() >= 8) ui.postDelayed(debouncedFetch, KEY_DEBOUNCE_MS);
+                else setStatus("", 0);
+            }
+        });
+        baseUrlInput.addTextChangedListener(new SimpleWatcher() {
+            @Override
+            public void afterTextChanged(Editable s) {
+                if (baseUrlInput.hasFocus()) {
+                    ui.removeCallbacks(debouncedFetch);
+                    ui.postDelayed(debouncedFetch, KEY_DEBOUNCE_MS * 2);
+                }
+            }
+        });
+
+        findViewById(R.id.reset_prompt_button).setOnClickListener(v -> systemPromptInput.setText(""));
         testButton.setOnClickListener(v -> test());
         findViewById(R.id.save_button).setOnClickListener(v -> save());
+
+        // opening the screen with a saved key: load the list so the dropdown is full
+        if (!cfg.apiKey.isEmpty()) fetchModels(true);
     }
 
     @Override
     protected void onDestroy() {
+        ui.removeCallbacksAndMessages(null);
         client.cancel();
         executor.shutdownNow();
         super.onDestroy();
     }
 
-    private static String defaultUrl(AiConfig.Provider p) {
-        for (String[] preset : AiConfig.PRESETS) {
-            if (preset[1].equals(p.name())) return preset[2];
+    private abstract static class SimpleWatcher implements TextWatcher {
+        @Override
+        public void beforeTextChanged(CharSequence s, int a, int b, int c) {
         }
-        return "";
+
+        @Override
+        public void onTextChanged(CharSequence s, int a, int b, int c) {
+        }
     }
 
-    private void showPresets() {
-        String[] names = new String[AiConfig.PRESETS.length];
-        for (int i = 0; i < names.length; i++) names[i] = AiConfig.PRESETS[i][0];
-        new MaterialAlertDialogBuilder(this)
-                .setTitle("Preset")
-                .setItems(names, (d, which) -> {
-                    String[] p = AiConfig.PRESETS[which];
-                    provider = AiConfig.Provider.fromName(p[1]);
-                    providerInput.setText(provider.label, false);
-                    baseUrlInput.setText(p[2]);
-                    modelInput.setText("");
-                    Toast.makeText(this, "Now paste your API key, then Fetch models", Toast.LENGTH_LONG).show();
-                })
-                .show();
+    // -------------------------------------------------------------- provider
+
+    private static int presetIndex(AiConfig.Provider p, String baseUrl) {
+        String url = baseUrl == null ? "" : baseUrl.trim().replaceAll("/+$", "");
+        for (int i = 0; i < AiConfig.PRESETS.length; i++) {
+            if (AiConfig.PRESETS[i][1].equals(p.name()) && AiConfig.PRESETS[i][2].equals(url)) return i;
+        }
+        return AiConfig.PRESETS.length; // custom
     }
+
+    private void onProviderPicked(int pos) {
+        boolean custom = pos >= AiConfig.PRESETS.length;
+        if (custom) {
+            provider = AiConfig.Provider.OPENAI;
+            advancedBox.setVisibility(View.VISIBLE);
+            advancedToggle.setText("Advanced ▴");
+            baseUrlInput.setText("");
+            baseUrlInput.requestFocus();
+            setStatus("Enter the base URL (ends with /v1), then your key", 0);
+        } else {
+            String[] p = AiConfig.PRESETS[pos];
+            provider = AiConfig.Provider.fromName(p[1]);
+            baseUrlInput.setText(p[2]);
+        }
+        modelInput.setText("", false);
+        modelInput.setAdapter(null);
+        if (!custom) {
+            if (apiKeyInput.getText().toString().trim().isEmpty()) {
+                setStatus("Paste your API key", 0);
+                apiKeyInput.requestFocus();
+            } else {
+                fetchModels(false);
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ form <-> cfg
 
     private AiConfig readForm() {
         AiConfig c = new AiConfig();
@@ -116,7 +191,9 @@ public class AiSettingsActivity extends AppCompatActivity {
         c.baseUrl = baseUrlInput.getText().toString().trim();
         c.apiKey = apiKeyInput.getText().toString().trim();
         c.model = modelInput.getText().toString().trim();
-        c.systemPrompt = systemPromptInput.getText().toString();
+        c.thinking = thinking;
+        String sp = systemPromptInput.getText().toString();
+        c.systemPrompt = sp.trim().isEmpty() ? AiConfig.DEFAULT_SYSTEM_PROMPT : sp;
         try {
             c.maxTokens = Math.max(256, Integer.parseInt(maxTokensInput.getText().toString().trim()));
         } catch (NumberFormatException e) {
@@ -127,8 +204,16 @@ public class AiSettingsActivity extends AppCompatActivity {
 
     private void save() {
         AiConfig c = readForm();
-        if (c.baseUrl.isEmpty() || c.apiKey.isEmpty() || c.model.isEmpty()) {
-            Toast.makeText(this, "Base URL, API key and model are required", Toast.LENGTH_SHORT).show();
+        if (c.apiKey.isEmpty()) {
+            Toast.makeText(this, "Paste your API key first", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (c.baseUrl.isEmpty()) {
+            Toast.makeText(this, "Base URL is empty (see Advanced)", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (c.model.isEmpty()) {
+            Toast.makeText(this, "Pick a model", Toast.LENGTH_SHORT).show();
             return;
         }
         try {
@@ -145,81 +230,60 @@ public class AiSettingsActivity extends AppCompatActivity {
         }
     }
 
-    private void fetchModels() {
-        AiConfig c = readForm();
-        if (c.baseUrl.isEmpty() || c.apiKey.isEmpty()) {
-            Toast.makeText(this, "Enter base URL and API key first", Toast.LENGTH_SHORT).show();
-            return;
-        }
-        fetchButton.setEnabled(false);
-        fetchButton.setText("Fetching…");
+    // ----------------------------------------------------------- model fetch
+
+    /** kind: 1 = good (primary color), -1 = problem (error color), 0 = neutral. */
+    private void setStatus(String text, int kind) {
+        keyStatus.setText(text);
+        int attr = kind > 0 ? R.attr.colorPrimary : kind < 0 ? R.attr.colorError : R.attr.colorOnSurfaceVariant;
+        keyStatus.setTextColor(MaterialColors.getColor(keyStatus, attr));
+    }
+
+    /** Checks the key by loading the model list. quiet = leave the status line alone while loading. */
+    private void fetchModels(boolean quiet) {
+        final AiConfig c = readForm();
+        if (c.apiKey.isEmpty() || c.baseUrl.isEmpty()) return;
+        final int gen = ++fetchGeneration;
+        if (!quiet) setStatus("Checking key…", 0);
         executor.execute(() -> {
-            List<String> models = null;
+            List<String> result = null;
             String error = null;
             try {
-                models = client.listModels(c);
+                result = client.listModels(c);
             } catch (Exception e) {
-                error = e.getMessage();
-                Diagnostics.error("AI Settings", "Fetching models failed (" + c.provider.label + ")", e);
+                error = e.getMessage() != null ? e.getMessage() : e.toString();
+                Diagnostics.warn("AI Settings", "Fetching models failed (" + c.provider.label + "): " + AiModels.shortError(error), error);
             }
-            final List<String> result = models;
+            final List<String> list = result;
             final String err = error;
-            runOnUiThread(() -> {
-                if (isDestroyed()) return;
-                fetchButton.setEnabled(true);
-                fetchButton.setText("Fetch models from API");
-                if (err != null || result == null || result.isEmpty()) {
-                    new MaterialAlertDialogBuilder(this)
-                            .setTitle("No models")
-                            .setMessage(err != null ? err : "The API returned no models. Type the model name instead.")
-                            .setPositiveButton("OK", null)
-                            .show();
+            ui.post(() -> {
+                if (isDestroyed() || gen != fetchGeneration) return; // a newer request replaced this one
+                if (err != null) {
+                    setStatus("✗ " + AiModels.shortError(err) + " (you can still type a model name)", -1);
                     return;
                 }
-                pickModel(result);
+                if (list == null || list.isEmpty()) {
+                    setStatus("Key accepted, but the API lists no models. Type the model name.", 0);
+                    return;
+                }
+                final List<String> shown = AiModels.recommendedFirst(AiModels.chatModels(list));
+                modelInput.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_list_item_1, shown));
+                String current = modelInput.getText().toString().trim();
+                if (current.isEmpty()) {
+                    String pick = AiModels.pickDefault(shown);
+                    if (pick != null) modelInput.setText(pick, false);
+                }
+                setStatus("✓ Key works · " + shown.size() + " chat models (first one is recommended)", 1);
             });
         });
     }
 
-    private void pickModel(List<String> models) {
-        // long lists (OpenRouter has hundreds) get a search box
-        if (models.size() <= 25) {
-            showModelList(models);
-            return;
-        }
-        EditText filter = new EditText(this);
-        filter.setHint("Filter, e.g. claude, gpt, gemini, deepseek (empty = all)");
-        int pad = (int) (20 * getResources().getDisplayMetrics().density);
-        filter.setPadding(pad, pad / 2, pad, pad / 2);
-        new MaterialAlertDialogBuilder(this)
-                .setTitle(models.size() + " models")
-                .setView(filter)
-                .setPositiveButton("Show", (d, w) -> {
-                    String q = filter.getText().toString().trim().toLowerCase();
-                    List<String> filtered = new ArrayList<>();
-                    for (String m : models) if (q.isEmpty() || m.toLowerCase().contains(q)) filtered.add(m);
-                    if (filtered.isEmpty()) {
-                        Toast.makeText(this, "No match", Toast.LENGTH_SHORT).show();
-                    } else {
-                        showModelList(filtered);
-                    }
-                })
-                .setNegativeButton("Cancel", null)
-                .show();
-    }
-
-    private void showModelList(List<String> models) {
-        String[] arr = models.toArray(new String[0]);
-        new MaterialAlertDialogBuilder(this)
-                .setTitle("Pick a model")
-                .setItems(arr, (d, which) -> modelInput.setText(arr[which]))
-                .show();
-    }
+    // ------------------------------------------------------------------ test
 
     private void test() {
         AiConfig c = readForm();
         if (!c.isReady()) {
-            Toast.makeText(this, "Fill base URL, API key and model first", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "Fill key and model first", Toast.LENGTH_SHORT).show();
             return;
         }
         c.systemPrompt = "";
@@ -237,8 +301,7 @@ public class AiSettingsActivity extends AppCompatActivity {
 
             @Override
             public void onDone(int in, int out) {
-                show("✅ Connected", "Model replied: " + reply.toString().trim()
-                        + "\n\nDon't forget to tap Save.");
+                show("✅ Connected", "Model replied: " + reply.toString().trim() + "\n\nDon't forget to tap Save.");
             }
 
             @Override
@@ -253,7 +316,7 @@ public class AiSettingsActivity extends AppCompatActivity {
         runOnUiThread(() -> {
             if (isDestroyed()) return;
             testButton.setEnabled(true);
-            testButton.setText("Test");
+            testButton.setText("Test chat");
             new MaterialAlertDialogBuilder(this)
                     .setTitle(title)
                     .setMessage(message)

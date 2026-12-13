@@ -69,7 +69,7 @@ public class AiHomeActivity extends BasePermissionAppCompatActivity {
             });
 
     @Override
-    protected void onCreate(Bundle savedInstanceState) {
+    public void onCreate(Bundle savedInstanceState) {
         SplashScreen.installSplashScreen(this);
         super.onCreate(savedInstanceState);
         enableEdgeToEdgeNoContrast();
@@ -124,7 +124,7 @@ public class AiHomeActivity extends BasePermissionAppCompatActivity {
     }
 
     @Override
-    protected void onResume() {
+    public void onResume() {
         super.onResume();
         pro.sketchware.diagnostics.Diagnostics.showCrashNoticeIfNeeded(this);
         refresh();

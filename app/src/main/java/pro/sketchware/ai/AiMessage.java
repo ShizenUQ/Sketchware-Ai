@@ -8,6 +8,12 @@ public class AiMessage {
     public String content;
     /** UI only: true while the reply is still streaming. Not saved. */
     public transient boolean streaming;
+    /** UI only: the model's visible reasoning (tail), shown in a collapsible box. Not saved. */
+    public transient String thinking;
+    /** UI only: total length of the reasoning so far. */
+    public transient int thinkingChars;
+    /** UI only: the thinking box is expanded. */
+    public transient boolean thinkingOpen;
     /** UI only: reply failed, content holds the error. Not sent back to the AI. */
     public boolean error;
     /** null = normal chat message. Others: "tool_result" (IDE feedback to the AI), "changes" (file list + Undo), "notice". */

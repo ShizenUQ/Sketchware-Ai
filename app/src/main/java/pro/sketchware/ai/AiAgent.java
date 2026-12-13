@@ -91,6 +91,7 @@ public final class AiAgent {
         AiFileTools.Journal journal = new AiFileTools.Journal();
         AiFileTools tools = new AiFileTools(ws, journal);
         List<AiMessage> send = compact(chat);
+        final int turnStart = send.size();
         String error = null;
         Map<String, Integer> seen = new HashMap<>();
 
@@ -105,6 +106,8 @@ public final class AiAgent {
                 post(() -> cb.onAdd(reply));
 
                 final StringBuilder text = new StringBuilder();
+                final StringBuilder thought = new StringBuilder();
+                final int[] thoughtChars = {0};
                 final String[] fail = {null};
                 final AiClient.StreamListener listener = new AiClient.StreamListener() {
                     @Override
@@ -113,6 +116,20 @@ public final class AiAgent {
                         final String snap = text.toString();
                         post(() -> {
                             reply.content = snap;
+                            cb.onUpdate(reply);
+                        });
+                    }
+
+                    @Override
+                    public void onThought(String t) {
+                        thought.append(t);
+                        if (thought.length() > 6000) thought.delete(0, thought.length() - 6000);
+                        thoughtChars[0] += t.length();
+                        final String snap = thought.toString();
+                        final int total = thoughtChars[0];
+                        post(() -> {
+                            reply.thinking = snap;
+                            reply.thinkingChars = total;
                             cb.onUpdate(reply);
                         });
                     }
@@ -129,6 +146,8 @@ public final class AiAgent {
                 int attempt = 0;
                 while (true) {
                     text.setLength(0);
+                    thought.setLength(0);
+                    thoughtChars[0] = 0;
                     fail[0] = null;
                     backend.chat(c, new ArrayList<>(send), listener);
                     if (fail[0] == null || cancelled || !AiRetry.isTransient(fail[0]) || attempt >= AiRetry.MAX_RETRIES) break;
@@ -192,10 +211,12 @@ public final class AiAgent {
                 StringBuilder results = new StringBuilder("[TOOL RESULTS — from the IDE]\n");
                 StringBuilder summary = new StringBuilder();
                 boolean loop = false;
+                boolean buildFailed = false;
                 for (AiToolParser.Call call : calls) {
                     String sig = call.signature();
                     int n = seen.merge(sig, 1, Integer::sum);
                     AiFileTools.Result r;
+                    final long t0 = System.currentTimeMillis();
                     if (n >= 3 && !call.name.equals(AiToolParser.WRITE_FILE) && !call.name.equals(AiToolParser.PATCH_FILE)) {
                         loop = true;
                         r = AiFileTools.Result.error("you already did exactly this " + n + " times. Stop repeating it and do something different, or finish.");
@@ -204,6 +225,9 @@ public final class AiAgent {
                         r = AiFileTools.Result.error("this exact change was already tried " + n + " times. Stop and explain to the user what is blocking you.");
                     } else if (AiToolParser.BUILD_PROJECT.equals(call.name)) {
                         r = runBuild();
+                        if (!r.ok) buildFailed = true;
+                    } else if (AiToolParser.CHECK_UI.equals(call.name) && buildFailed) {
+                        r = AiFileTools.Result.error("skipped: the build in this same reply failed. Fix the build errors first.");
                     } else if (AiToolParser.CHECK_UI.equals(call.name)) {
                         r = runUi(call.attrs.get("screen"));
                     } else {
@@ -216,7 +240,9 @@ public final class AiAgent {
                     }
                     results.append("\n### ").append(AiToolParser.summary(call, true)).append('\n').append(r.text).append('\n');
                     if (summary.length() > 0) summary.append('\n');
+                    long took = System.currentTimeMillis() - t0;
                     summary.append(r.ok ? "✓ " : "✗ ").append(firstLine(r.text));
+                    if (took >= 2000) summary.append("  ·  ").append(took / 1000).append("s");
                 }
                 results.append("\nContinue the task. If everything is done, give the user a short summary and use no more tools.");
 
@@ -225,6 +251,7 @@ public final class AiAgent {
                 if (tr.content.length() > 6000) tr.content = tr.content.substring(0, 6000) + "\n… (shortened in the saved chat)";
                 tr.summary = summary.toString();
                 send.add(new AiMessage(AiMessage.USER, results.toString()));
+                shrinkTurn(send, turnStart);
                 post(() -> cb.onAdd(tr));
 
                 if (loop && n(seen) >= 5) {
@@ -330,7 +357,53 @@ public final class AiAgent {
      * Messages to send to the AI. Everything before the user's newest request is shrunk:
      * finished tool tags become plain notes (so the AI doesn't copy placeholders) and old tool results are cut.
      */
+    static final int KEEP_FULL_RESULTS = 3;
+    static final int OLD_MSG_CHARS = 3000;
+    static final int HISTORY_BUDGET = 48000;
+
+    /** Keeps requests small during one turn: old write bodies and old tool results are replaced by short notes. */
+    static void shrinkTurn(List<AiMessage> send, int turnStart) {
+        int resultsSeen = 0;
+        for (int i = send.size() - 1; i >= turnStart && i >= 0; i--) {
+            AiMessage m = send.get(i);
+            if (m.isUser()) {
+                if (m.content != null && m.content.startsWith("[TOOL RESULTS")) {
+                    resultsSeen++;
+                    if (resultsSeen > KEEP_FULL_RESULTS) send.set(i, new AiMessage(m.role, condenseResult(m.content)));
+                }
+            } else if (i < send.size() - 1) {
+                send.set(i, new AiMessage(m.role, AiToolParser.toHistory(m.content)));
+            }
+        }
+    }
+
+    static String condenseResult(String c) {
+        if (c.length() < 400) return c;
+        StringBuilder b = new StringBuilder("[TOOL RESULTS — old output removed]\n");
+        for (String sec : c.split("\n### ")) {
+            if (sec.startsWith("[TOOL RESULTS")) continue;
+            int nl = sec.indexOf('\n');
+            String title = nl < 0 ? sec : sec.substring(0, nl);
+            String body = nl < 0 ? "" : sec.substring(nl + 1).trim();
+            if (body.length() > 160) body = body.substring(0, 160) + "… (old output removed)";
+            b.append("\n### ").append(title).append('\n').append(body).append('\n');
+            if (b.length() > 2500) break;
+        }
+        return b.toString();
+    }
+
     static List<AiMessage> compact(List<AiMessage> chat) {
+        List<AiMessage> out = compact0(chat);
+        int total = 0;
+        for (AiMessage m : out) total += m.content.length();
+        while (total > HISTORY_BUDGET && out.size() > 1) {
+            total -= out.remove(0).content.length();
+            while (out.size() > 1 && !out.get(0).isUser()) total -= out.remove(0).content.length();
+        }
+        return out;
+    }
+
+    private static List<AiMessage> compact0(List<AiMessage> chat) {
         int lastUser = -1;
         for (int i = chat.size() - 1; i >= 0; i--) {
             AiMessage m = chat.get(i);
@@ -347,6 +420,7 @@ public final class AiAgent {
             if (i < lastUser) {
                 if (!m.isUser()) {
                     content = AiToolParser.toHistory(content);
+                    if (content.length() > OLD_MSG_CHARS) content = content.substring(0, 2500) + "\n… (shortened)";
                 } else if (AiMessage.KIND_TOOL_RESULT.equals(m.kind) && content.length() > OLD_RESULT_CHARS) {
                     content = content.substring(0, OLD_RESULT_CHARS) + "\n… (old result cut)";
                 }

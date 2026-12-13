@@ -31,6 +31,10 @@ public class AiClient implements AiAgent.ChatBackend {
     public interface StreamListener {
         void onDelta(String text);
 
+        /** Reasoning text the model shows while thinking (not part of the answer). Optional. */
+        default void onThought(String text) {
+        }
+
         void onDone(int inputTokens, int outputTokens);
 
         void onError(String message);
@@ -65,10 +69,10 @@ public class AiClient implements AiAgent.ChatBackend {
                     chatAnthropic(cfg, history, listener);
                     break;
                 case GEMINI:
-                    chatGemini(cfg, history, listener);
+                    chatGemini(cfg, history, listener, true);
                     break;
                 default:
-                    chatOpenAi(cfg, history, listener, true);
+                    chatOpenAi(cfg, history, listener, true, true);
                     break;
             }
         } catch (Exception e) {
@@ -98,10 +102,12 @@ public class AiClient implements AiAgent.ChatBackend {
         return out;
     }
 
-    private void chatOpenAi(AiConfig cfg, List<AiMessage> history, StreamListener l, boolean withUsage) throws IOException {
+    private void chatOpenAi(AiConfig cfg, List<AiMessage> history, StreamListener l, boolean withUsage, boolean withThinking) throws IOException {
         JsonObject body = new JsonObject();
         body.addProperty("model", cfg.model);
         body.addProperty("stream", true);
+        String effort = withThinking ? AiThinking.openAiEffort(cfg.thinking) : null;
+        if (effort != null) body.addProperty("reasoning_effort", effort);
         if (withUsage) {
             JsonObject so = new JsonObject();
             so.addProperty("include_usage", true);
@@ -124,7 +130,12 @@ public class AiClient implements AiAgent.ChatBackend {
                 String err = readError(res);
                 // some OpenAI-compatible servers reject stream_options -> retry once without it
                 if (withUsage && res.code() == 400 && err.contains("stream_options")) {
-                    chatOpenAi(cfg, history, l, false);
+                    chatOpenAi(cfg, history, l, false, withThinking);
+                    return;
+                }
+                // server doesn't know reasoning_effort -> retry without it
+                if (effort != null && res.code() == 400 && AiThinking.rejected(err)) {
+                    chatOpenAi(cfg, history, l, withUsage, false);
                     return;
                 }
                 l.onError(err);
@@ -138,6 +149,9 @@ public class AiClient implements AiAgent.ChatBackend {
                 JsonArray choices = arr(o, "choices");
                 if (choices != null && choices.size() > 0) {
                     JsonObject delta = obj(choices.get(0).getAsJsonObject(), "delta");
+                    String th = str(delta, "reasoning_content");
+                    if (th == null || th.isEmpty()) th = str(delta, "reasoning");
+                    if (th != null && !th.isEmpty()) l.onThought(th);
                     String t = str(delta, "content");
                     if (t != null && !t.isEmpty()) l.onDelta(t);
                 }
@@ -195,7 +209,7 @@ public class AiClient implements AiAgent.ChatBackend {
         }
     }
 
-    private void chatGemini(AiConfig cfg, List<AiMessage> history, StreamListener l) throws IOException {
+    private void chatGemini(AiConfig cfg, List<AiMessage> history, StreamListener l, boolean withThinking) throws IOException {
         JsonObject body = new JsonObject();
         if (!cfg.systemPrompt.trim().isEmpty()) {
             JsonObject si = new JsonObject();
@@ -212,6 +226,8 @@ public class AiClient implements AiAgent.ChatBackend {
         body.add("contents", contents);
         JsonObject gen = new JsonObject();
         gen.addProperty("maxOutputTokens", cfg.maxTokens);
+        JsonObject think = withThinking ? AiThinking.gemini(cfg.model, cfg.thinking) : null;
+        if (think != null) gen.add("thinkingConfig", think);
         body.add("generationConfig", gen);
 
         String model = cfg.model.startsWith("models/") ? cfg.model.substring(7) : cfg.model;
@@ -223,7 +239,12 @@ public class AiClient implements AiAgent.ChatBackend {
 
         try (Response res = execute(req)) {
             if (!res.isSuccessful()) {
-                l.onError(readError(res));
+                String err = readError(res);
+                if (think != null && res.code() == 400 && AiThinking.rejected(err)) {
+                    chatGemini(cfg, history, l, false); // this model doesn't take that thinking setting
+                    return;
+                }
+                l.onError(err);
                 return;
             }
             int[] usage = {0, 0};
@@ -236,8 +257,12 @@ public class AiClient implements AiAgent.ChatBackend {
                     JsonArray parts = arr(content, "parts");
                     if (parts != null) {
                         for (JsonElement p : parts) {
-                            String t = str(p.getAsJsonObject(), "text");
-                            if (t != null && !p.getAsJsonObject().has("thought")) l.onDelta(t);
+                            JsonObject po = p.getAsJsonObject();
+                            String t = str(po, "text");
+                            if (t == null) continue;
+                            boolean thought = po.has("thought") && po.get("thought").isJsonPrimitive() && po.get("thought").getAsBoolean();
+                            if (thought) l.onThought(t);
+                            else l.onDelta(t);
                         }
                     }
                 }

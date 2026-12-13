@@ -15,12 +15,53 @@ public final class AiModels {
             "-mini", "nano", "lite", "flash", "haiku", "preview", "audio", "realtime", "image", "tts", "transcribe",
             "embed", "vision", "moderation", "search", "whisper", "dall", "instruct", "codex", "thinking-exp"};
 
+    /** Models that can't chat/write code (images, speech, embeddings, research agents…): hidden from the pickers. */
+    private static final String[] NOT_CHAT = {
+            "image", "imagen", "tts", "audio", "embed", "veo", "deep-research", "computer-use", "antigravity", "robotics",
+            "aqa", "native-audio", "live", "transcribe", "whisper", "moderation", "dall", "realtime", "lyria", "learnlm",
+            "gemma", "nano-banana", "-vision", "rerank", "guard", "sora", "omni-moderation", "search-preview"};
+
     private AiModels() {
+    }
+
+    /** Only models that can write code, stable ones first, newest first inside each group. */
+    public static List<String> chatModels(List<String> all) {
+        List<String> stable = new ArrayList<>(), early = new ArrayList<>();
+        if (all == null) return stable;
+        for (String m : all) {
+            String l = m.toLowerCase(Locale.ROOT);
+            boolean bad = false;
+            for (String n : NOT_CHAT) if (l.contains(n)) { bad = true; break; }
+            if (bad) continue;
+            boolean preview = l.contains("preview") || l.contains("exp") || l.matches(".*\\d{8}.*") || l.matches(".*-\\d{2}-\\d{4}.*");
+            (preview ? early : stable).add(m);
+        }
+        Collections.sort(stable, Collections.reverseOrder());
+        Collections.sort(early, Collections.reverseOrder());
+        stable.addAll(early);
+        if (stable.isEmpty()) return new ArrayList<>(all); // never hide everything
+        return stable;
+    }
+
+    /** Puts the recommended model first. */
+    public static List<String> recommendedFirst(List<String> models) {
+        List<String> out = new ArrayList<>(models);
+        String pick = pickDefault(models);
+        if (pick != null && out.remove(pick)) out.add(0, pick);
+        return out;
     }
 
     /** A good coding model from the list, or null if the list is empty. */
     public static String pickDefault(List<String> models) {
         if (models == null || models.isEmpty()) return null;
+        // Gemini-only key (typical free tier): stable Flash is fast, free, and its thinking can be turned off
+        boolean onlyGemini = true;
+        for (String m : models) if (!m.toLowerCase(Locale.ROOT).contains("gemini")) { onlyGemini = false; break; }
+        if (onlyGemini) {
+            for (String want : new String[]{"gemini-2.5-flash", "gemini-flash-latest", "gemini-2.5-pro"}) {
+                if (models.contains(want)) return want;
+            }
+        }
         for (String want : PREFER) {
             List<String> hits = new ArrayList<>();
             for (String m : models) {

@@ -64,6 +64,8 @@ public final class AiConfig {
     public String apiKey = "";
     public String systemPrompt = DEFAULT_SYSTEM_PROMPT;
     public int maxTokens = 8192;
+    /** AiThinking level: low (default), off, high, auto */
+    public String thinking = AiThinking.LOW;
 
     public AiConfig copy() {
         AiConfig c = new AiConfig();
@@ -73,6 +75,7 @@ public final class AiConfig {
         c.apiKey = apiKey;
         c.systemPrompt = systemPrompt;
         c.maxTokens = maxTokens;
+        c.thinking = thinking;
         return c;
     }
 
@@ -94,6 +97,7 @@ public final class AiConfig {
         c.model = sp.getString("model", "");
         c.systemPrompt = sp.getString("system_prompt", DEFAULT_SYSTEM_PROMPT);
         c.maxTokens = sp.getInt("max_tokens", 8192);
+        c.thinking = AiThinking.normalize(sp.getString("thinking", AiThinking.LOW));
         String enc = sp.getString("api_key_enc", "");
         if (!enc.isEmpty()) {
             try {
@@ -117,6 +121,7 @@ public final class AiConfig {
         ed.putString("model", model.trim());
         ed.putString("system_prompt", systemPrompt);
         ed.putInt("max_tokens", maxTokens);
+        ed.putString("thinking", AiThinking.normalize(thinking));
         ed.putString("api_key_enc", apiKey.isEmpty() ? "" : encrypt(apiKey.trim()));
         ed.apply();
     }
