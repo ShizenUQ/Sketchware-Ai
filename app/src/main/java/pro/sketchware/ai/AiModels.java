@@ -93,7 +93,11 @@ public final class AiModels {
                 || l.contains("api key not valid") || l.contains("authentication")) return "Key rejected (check the key and provider)";
         if (l.contains("403") || l.contains("permission")) return "Key has no permission for this API";
         if (l.contains("404")) return "Wrong base URL (404)";
-        if (l.contains("429")) return "Rate limited, try again in a moment";
+        if (l.contains("429") || l.contains("resource_exhausted") || l.contains("quota")) {
+            if (l.contains("perday") || l.contains("per day") || l.contains("daily")) return "Daily free limit used up for this model";
+            if (l.contains("limit: 0")) return "No free quota for this model";
+            return "Rate limit hit (free tier: few requests per minute)";
+        }
         if (l.contains("503") || l.contains("overloaded") || l.contains("high demand")) return "The model is busy right now (503)";
         if (l.contains("500") || l.contains("502") || l.contains("504") || l.contains("529")) return "The AI server had a problem (" + (l.contains("500") ? "500" : l.contains("502") ? "502" : l.contains("504") ? "504" : "529") + ")";
         if (l.contains("unable to resolve") || l.contains("timeout") || l.contains("failed to connect"))

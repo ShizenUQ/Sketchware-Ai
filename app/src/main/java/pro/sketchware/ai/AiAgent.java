@@ -145,6 +145,20 @@ public final class AiAgent {
                 };
                 int attempt = 0;
                 while (true) {
+                    // after a rate limit, space the requests out for the rest of this task
+                    if (paceMs > 0 && lastRequestAt > 0) {
+                        long gap = lastRequestAt + paceMs - System.currentTimeMillis();
+                        if (gap > 0) {
+                            final long g = gap;
+                            post(() -> {
+                                reply.content = "⏳ Pausing " + (g / 1000 + 1) + "s to stay under the rate limit…";
+                                cb.onUpdate(reply);
+                            });
+                            sleepCancellable(gap);
+                            if (cancelled) break;
+                        }
+                    }
+                    lastRequestAt = System.currentTimeMillis();
                     text.setLength(0);
                     thought.setLength(0);
                     thoughtChars[0] = 0;
@@ -152,21 +166,15 @@ public final class AiAgent {
                     backend.chat(c, new ArrayList<>(send), listener);
                     if (fail[0] == null || cancelled || !AiRetry.isTransient(fail[0]) || attempt >= AiRetry.MAX_RETRIES) break;
                     attempt++;
-                    long wait = AiRetry.delayMs(attempt);
-                    final String note = "⏳ " + AiModels.shortError(fail[0]) + "\nRetrying in " + (wait / 1000) + "s (try "
+                    long wait = AiRetry.delayMs(attempt, fail[0]);
+                    if (fail[0].toLowerCase(java.util.Locale.ROOT).contains("429")) paceMs = Math.max(paceMs, (long) (7000 * AiRetry.delayScale));
+                    final String note = "⏳ " + AiModels.shortError(fail[0]) + "\n" + rawDetail(fail[0]) + "\nRetrying in " + (wait / 1000) + "s (try "
                             + attempt + " of " + AiRetry.MAX_RETRIES + ")…";
                     post(() -> {
                         reply.content = note;
                         cb.onUpdate(reply);
                     });
-                    for (long waited = 0; waited < wait && !cancelled; waited += 250) {
-                        try {
-                            Thread.sleep(250);
-                        } catch (InterruptedException ie) {
-                            Thread.currentThread().interrupt();
-                            cancelled = true;
-                        }
-                    }
+                    sleepCancellable(wait);
                     if (cancelled) break;
                 }
 
@@ -175,7 +183,7 @@ public final class AiAgent {
                 String kept = AiToolParser.cutAfterLastCall(full, calls);
 
                 if (fail[0] != null && !cancelled) {
-                    final String msg = fail[0];
+                    final String msg = fail[0] + AiRetry.advice(fail[0]);
                     post(() -> {
                         reply.streaming = false;
                         reply.error = true;
@@ -345,6 +353,25 @@ public final class AiAgent {
 
     private void post(Runnable r) {
         ui.execute(r);
+    }
+
+    private long paceMs = 0, lastRequestAt = 0;
+
+    /** What the server literally said (first ~220 chars), so the user can see the real reason. */
+    static String rawDetail(String err) {
+        String d = err == null ? "" : err.replaceFirst("^HTTP \\d+:\\s*", "").replaceAll("\\s+", " ").trim();
+        return "Server said: " + (d.length() > 220 ? d.substring(0, 220) + "…" : d);
+    }
+
+    private void sleepCancellable(long ms) {
+        for (long waited = 0; waited < ms && !cancelled; waited += 250) {
+            try {
+                Thread.sleep(250);
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+                cancelled = true;
+            }
+        }
     }
 
     private static String firstLine(String s) {
