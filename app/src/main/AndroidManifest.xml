@@ -93,7 +93,7 @@
             android:windowSoftInputMode="stateAlwaysHidden|adjustResize"
             android:theme="@style/Theme.SketchwarePro.SmallToolbar" />
         <activity
-            android:name="pro.sketchware.activities.main.activities.MainActivity"
+            android:name="pro.sketchware.ai.AiHomeActivity"
             android:configChanges="orientation|screenSize"
             android:exported="true"
             android:theme="@style/Theme.SketchwarePro.Starting">
@@ -102,6 +102,12 @@
 
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+        </activity>
+        <activity
+            android:name="pro.sketchware.activities.main.activities.MainActivity"
+            android:configChanges="orientation|screenSize"
+            android:exported="true"
+            android:theme="@style/Theme.SketchwarePro.Starting">
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
 

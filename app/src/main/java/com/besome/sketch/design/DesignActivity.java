@@ -144,6 +144,8 @@ public class DesignActivity extends BaseAppCompatActivity implements View.OnClic
     private ImageView xmlLayoutOrientation;
     private boolean B;
     private int currentTabNumber;
+    /** AI project: only the AI tab is shown (the block-editor tabs are hidden and can't be swiped to). */
+    private boolean aiMode;
     private CustomViewPager viewPager;
     private CoordinatorLayout coordinatorLayout;
     private DrawerLayout drawer;
@@ -317,7 +319,7 @@ public class DesignActivity extends BaseAppCompatActivity implements View.OnClic
     }
 
     public void setTouchEventEnabled(boolean touchEventEnabled) {
-        if (touchEventEnabled) {
+        if (touchEventEnabled && !aiMode) {
             viewPager.enableTouchEvent();
         } else {
             viewPager.disableTouchEvent();
@@ -340,6 +342,39 @@ public class DesignActivity extends BaseAppCompatActivity implements View.OnClic
         currentBuildTask = buildTask;
         buildTask.execute();
         return true;
+    }
+
+    /**
+     * AI projects show only the AI chat: no View/Event/Component tabs, no swiping, no screen-file chooser.
+     * Also called by the AI tab right after "Make AI project" / "Back to block project".
+     */
+    public void applyAiMode(boolean jumpToAiTab) {
+        aiMode = new pro.sketchware.ai.AiProject(sc_id).isAiProject();
+        binding.tabLayout.setVisibility(aiMode ? View.GONE : View.VISIBLE);
+        binding.fileNameContainer.setVisibility(aiMode ? View.GONE : View.VISIBLE);
+        if (aiMode) {
+            viewPager.disableTouchEvent();
+            if (jumpToAiTab || viewPager.getCurrentItem() != 3) viewPager.setCurrentItem(3, false);
+        } else {
+            viewPager.enableTouchEvent();
+        }
+    }
+
+    /**
+     * AI tab "Run" button. If the last built APK is still up to date it is installed right away,
+     * otherwise this does the same as the normal Run button (build, then install).
+     */
+    public void runFromAiTab(boolean apkIsUpToDate) {
+        if (apkIsUpToDate && q != null && FileUtil.isExistFile(q.finalToInstallApkPath)) {
+            installBuiltApk();
+        } else if (btnRun != null) {
+            btnRun.performClick();
+        }
+    }
+
+    /** true if a build is running right now */
+    public boolean isBuildingNow() {
+        return currentBuildTask != null && !currentBuildTask.canceled && !currentBuildTask.isBuildFinished;
     }
 
     /** Path of the APK the last build produced (used by the AI tab's UI preview). */
@@ -512,10 +547,10 @@ public class DesignActivity extends BaseAppCompatActivity implements View.OnClic
             public void handleOnBackPressed() {
                 if (drawer.isDrawerOpen(GravityCompat.END)) {
                     drawer.closeDrawer(GravityCompat.END);
-                } else if (viewTabAdapter.isPropertyViewVisible()) {
+                } else if (!aiMode && viewTabAdapter != null && viewTabAdapter.isPropertyViewVisible()) {
                     hideViewPropertyView();
                 } else {
-                    if (currentTabNumber > 0) {
+                    if (!aiMode && currentTabNumber > 0) {
                         currentTabNumber--;
                         viewPager.setCurrentItem(currentTabNumber);
                     } else if (t.c("P12I2")) {
@@ -677,9 +712,7 @@ public class DesignActivity extends BaseAppCompatActivity implements View.OnClic
         });
         viewPager.getAdapter().notifyDataSetChanged();
         binding.tabLayout.setupWithViewPager(viewPager);
-        if (new pro.sketchware.ai.AiProject(sc_id).isAiProject() && savedInstanceState == null) {
-            viewPager.setCurrentItem(3);
-        }
+        applyAiMode(savedInstanceState == null);
 
         IntentFilter filter = new IntentFilter(BuildTask.ACTION_CANCEL_BUILD);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {

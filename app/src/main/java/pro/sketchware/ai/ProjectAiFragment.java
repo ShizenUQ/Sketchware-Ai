@@ -111,6 +111,7 @@ public class ProjectAiFragment extends Fragment {
         adapter.notifyDataSetChanged();
         scrollToBottom();
 
+        v.findViewById(R.id.btn_run).setOnClickListener(x -> runApp());
         v.findViewById(R.id.btn_files).setOnClickListener(x -> showFiles());
         v.findViewById(R.id.btn_undo).setOnClickListener(x -> undoLast());
         v.findViewById(R.id.btn_fix).setOnClickListener(x -> fixBuild());
@@ -163,25 +164,39 @@ public class ProjectAiFragment extends Fragment {
         AiConfig c = AiConfig.load(requireContext());
         String override = projectModel();
         if (!override.isEmpty()) c.model = override;
+        String th = projectValue("thinking");
+        if (!th.isEmpty()) c.thinking = AiThinking.normalize(th);
         return c;
     }
 
     private String projectModel() {
+        return projectValue("model");
+    }
+
+    private String projectValue(String key) {
         try {
             File f = project.configFile();
             if (!f.isFile()) return "";
             JsonObject o = gson.fromJson(AiFileTools.readText(f), JsonObject.class);
-            return o != null && o.has("model") ? o.get("model").getAsString().trim() : "";
+            return o != null && o.has(key) ? o.get(key).getAsString().trim() : "";
         } catch (Exception e) {
             return "";
         }
     }
 
     private void setProjectModel(String model) {
+        setProjectValue("model", model);
+    }
+
+    /** Writes one key of the project's config.json (empty = remove it), keeping the others. */
+    private void setProjectValue(String key, String value) {
         try {
-            JsonObject o = new JsonObject();
-            o.addProperty("model", model);
-            AiFileTools.writeText(project.configFile(), gson.toJson(o));
+            File f = project.configFile();
+            JsonObject o = f.isFile() ? gson.fromJson(AiFileTools.readText(f), JsonObject.class) : null;
+            if (o == null) o = new JsonObject();
+            if (value == null || value.isEmpty()) o.remove(key);
+            else o.addProperty(key, value);
+            AiFileTools.writeText(f, gson.toJson(o));
         } catch (Exception e) {
             Toast.makeText(requireContext(), "Couldn't save: " + e.getMessage(), Toast.LENGTH_LONG).show();
         }
@@ -515,6 +530,35 @@ public class ProjectAiFragment extends Fragment {
                 .show();
     }
 
+    /** Install the built APK if nothing changed since that build, otherwise build + install. */
+    private void runApp() {
+        if (running) {
+            Toast.makeText(requireContext(), "The AI is still working. Wait for it or tap Stop.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (!(getActivity() instanceof com.besome.sketch.design.DesignActivity)) return;
+        com.besome.sketch.design.DesignActivity da = (com.besome.sketch.design.DesignActivity) getActivity();
+        if (da.isBuildingNow()) {
+            Toast.makeText(requireContext(), "A build is already running", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        String apk = da.getBuiltApkPath();
+        boolean fresh = false;
+        if (apk != null && project.isAiProject()) {
+            File f = new File(apk);
+            fresh = f.isFile() && f.lastModified() >= newestSourceTime(project.dir("java").getParentFile());
+        }
+        da.runFromAiTab(fresh);
+    }
+
+    private static long newestSourceTime(File dir) {
+        long t = 0;
+        File[] kids = dir == null ? null : dir.listFiles();
+        if (kids == null) return t;
+        for (File k : kids) t = Math.max(t, k.isDirectory() ? newestSourceTime(k) : k.lastModified());
+        return t;
+    }
+
     private void fixBuild() {
         if (running) return;
         String log = project.lastBuildLog();
@@ -564,7 +608,7 @@ public class ProjectAiFragment extends Fragment {
     private void showMore(View anchor) {
         PopupMenu pm = new PopupMenu(requireContext(), anchor);
         pm.getMenu().add(0, 1, 0, "Model for this project…");
-        pm.getMenu().add(0, 5, 0, "Preview screens");
+        pm.getMenu().add(0, 6, 0, "Thinking for this project…");
         pm.getMenu().add(0, 2, 1, "New chat");
         pm.getMenu().add(0, 3, 2, project.isAiProject() ? "Back to block project" : "Make AI project");
         pm.getMenu().add(0, 4, 3, "AI settings (key, provider)");
@@ -576,8 +620,8 @@ public class ProjectAiFragment extends Fragment {
                 case 2:
                     newChat();
                     return true;
-                case 5:
-                    previewScreens();
+                case 6:
+                    askThinking();
                     return true;
                 case 3:
                     if (project.isAiProject()) revertDialog();
@@ -613,17 +657,35 @@ public class ProjectAiFragment extends Fragment {
                     askModelText();
                     return;
                 }
-                String[] items = new String[result.size() + 1];
+                List<String> chat = AiModels.recommendedFirst(AiModels.chatModels(result));
+                String[] items = new String[chat.size() + 2];
                 items[0] = "Use the global model (" + global.model + ")";
-                for (int i = 0; i < result.size(); i++) items[i + 1] = result.get(i);
+                for (int i = 0; i < chat.size(); i++) items[i + 1] = (i == 0 ? "★ " : "") + chat.get(i);
+                items[items.length - 1] = "Other… (type a model name)";
                 String cur = projectModel();
                 new MaterialAlertDialogBuilder(requireContext())
                         .setTitle("Model for this project" + (cur.isEmpty() ? "" : " (now: " + cur + ")"))
-                        .setItems(items, (d, which) -> setProjectModel(which == 0 ? "" : items[which]))
+                        .setItems(items, (d, which) -> {
+                            if (which == 0) setProjectModel("");
+                            else if (which == items.length - 1) askModelText();
+                            else setProjectModel(chat.get(which - 1));
+                        })
                         .setNegativeButton("Cancel", null)
                         .show();
             });
         });
+    }
+
+    private void askThinking() {
+        String cur = projectValue("thinking");
+        String[] items = new String[AiThinking.LABELS.length + 1];
+        items[0] = "Use the global setting (" + AiThinking.label(AiConfig.load(requireContext()).thinking) + ")";
+        System.arraycopy(AiThinking.LABELS, 0, items, 1, AiThinking.LABELS.length);
+        new MaterialAlertDialogBuilder(requireContext())
+                .setTitle("Thinking for this project" + (cur.isEmpty() ? "" : " (now: " + AiThinking.label(cur) + ")"))
+                .setItems(items, (d, which) -> setProjectValue("thinking", which == 0 ? "" : AiThinking.LEVELS[which - 1]))
+                .setNegativeButton("Cancel", null)
+                .show();
     }
 
     private void askModelText() {
@@ -689,6 +751,9 @@ public class ProjectAiFragment extends Fragment {
                             } else {
                                 notice("✅ This is now an AI project. Tell me what to build.");
                                 saveChat();
+                                if (getActivity() instanceof com.besome.sketch.design.DesignActivity) {
+                                    ((com.besome.sketch.design.DesignActivity) getActivity()).applyAiMode(true);
+                                }
                                 if (after != null) after.run();
                             }
                             refreshHeader();
@@ -708,6 +773,9 @@ public class ProjectAiFragment extends Fragment {
                     project.revert();
                     notice("↩️ Back to a block project.");
                     saveChat();
+                    if (getActivity() instanceof com.besome.sketch.design.DesignActivity) {
+                        ((com.besome.sketch.design.DesignActivity) getActivity()).applyAiMode(false);
+                    }
                     refreshHeader();
                 })
                 .setNegativeButton("Cancel", null)
@@ -724,6 +792,59 @@ public class ProjectAiFragment extends Fragment {
         ClipboardManager cm = (ClipboardManager) requireContext().getSystemService(Context.CLIPBOARD_SERVICE);
         cm.setPrimaryClip(ClipData.newPlainText(label, text));
         Toast.makeText(requireContext(), "Copied", Toast.LENGTH_SHORT).show();
+    }
+
+    /** Shows the model's visible reasoning in a small tappable box above the answer. */
+    private void bindThinking(TextView box, AiMessage m) {
+        if (m == null || m.thinking == null || m.thinking.trim().isEmpty()) {
+            box.setVisibility(View.GONE);
+            box.setOnClickListener(null);
+            return;
+        }
+        box.setVisibility(View.VISIBLE);
+        box.setTextColor(MaterialColors.getColor(box, R.attr.colorOnSurfaceVariant));
+        String body = m.thinking.trim();
+        StringBuilder sb = new StringBuilder("💭 ");
+        sb.append(m.streaming ? "Thinking… " : "Thought ").append("(").append(m.thinkingChars).append(" chars)");
+        if (m.streaming && m.thinkingChars > 8000 && (m.content == null || m.content.isEmpty())) {
+            sb.append("  ⚠ long — if it goes in circles, tap Stop");
+        }
+        if (m.thinkingOpen || m.streaming) {
+            box.setMaxLines(Integer.MAX_VALUE);
+            sb.append("\n").append(body.length() > 1500 ? "…" + body.substring(body.length() - 1500) : body);
+        } else {
+            box.setMaxLines(1);
+            sb.append(" · tap to read");
+        }
+        box.setText(sb.toString());
+        box.setOnClickListener(v -> {
+            m.thinkingOpen = !m.thinkingOpen;
+            int i = messages.indexOf(m);
+            if (i >= 0) adapter.notifyItemChanged(i);
+        });
+    }
+
+    /** Tool-step lines: green ✓, red ✗, grey timing. */
+    private CharSequence styleSteps(TextView tv, String summary) {
+        android.text.SpannableStringBuilder out = new android.text.SpannableStringBuilder();
+        int ok = MaterialColors.getColor(tv, R.attr.colorPrimary);
+        int bad = MaterialColors.getColor(tv, R.attr.colorError);
+        int dim = MaterialColors.getColor(tv, R.attr.colorOutline);
+        for (String line : summary.split("\n")) {
+            if (line.isEmpty()) continue;
+            if (out.length() > 0) out.append('\n');
+            int start = out.length();
+            out.append(line);
+            if (line.startsWith("✓") || line.startsWith("✗")) {
+                int c = line.startsWith("✓") ? ok : bad;
+                out.setSpan(new android.text.style.ForegroundColorSpan(c), start, start + 1, 0);
+                out.setSpan(new android.text.style.StyleSpan(android.graphics.Typeface.BOLD), start, start + 1, 0);
+                if (line.startsWith("✗")) out.setSpan(new android.text.style.ForegroundColorSpan(bad), start + 1, out.length(), 0);
+            }
+            int dot = line.lastIndexOf("  ·  ");
+            if (dot > 0) out.setSpan(new android.text.style.ForegroundColorSpan(dim), start + dot, out.length(), 0);
+        }
+        return out;
     }
 
     private void showMessageMenu(int position) {
@@ -757,6 +878,7 @@ public class ProjectAiFragment extends Fragment {
             final LinearLayout row;
             final MaterialCardView card;
             final TextView text;
+            final TextView think;
             final MaterialButton action;
 
             Holder(View v) {
@@ -764,6 +886,7 @@ public class ProjectAiFragment extends Fragment {
                 row = v.findViewById(R.id.row);
                 card = v.findViewById(R.id.card);
                 text = v.findViewById(R.id.text);
+                think = v.findViewById(R.id.think);
                 action = v.findViewById(R.id.action_button);
             }
         }
@@ -797,6 +920,7 @@ public class ProjectAiFragment extends Fragment {
             h.card.setLayoutParams(lp);
             h.action.setVisibility(View.GONE);
             h.action.setOnClickListener(null);
+            bindThinking(h.think, user ? null : m);
 
             int bg = user ? R.attr.colorPrimaryContainer : R.attr.colorSurfaceContainerHigh;
             int fg = user ? R.attr.colorOnPrimaryContainer : R.attr.colorOnSurface;
@@ -806,7 +930,7 @@ public class ProjectAiFragment extends Fragment {
                 bg = R.attr.colorSurfaceContainerLow;
                 fg = R.attr.colorOnSurfaceVariant;
                 h.text.setTextSize(12);
-                h.text.setText(m.summary != null ? m.summary : "(tool results)");
+                h.text.setText(styleSteps(h.text, m.summary != null ? m.summary : "(tool results)"));
             } else if (type == T_CHANGES) {
                 bg = R.attr.colorTertiaryContainer;
                 fg = R.attr.colorOnTertiaryContainer;
@@ -822,7 +946,7 @@ public class ProjectAiFragment extends Fragment {
             } else if (user) {
                 h.text.setText(m.content);
             } else if (m.streaming && (m.content == null || m.content.isEmpty())) {
-                h.text.setText("Thinking…");
+                h.text.setText(m.thinking != null ? "Working it out…" : "Thinking…");
             } else {
                 String shown = AiToolParser.toDisplay(m.content == null ? "" : m.content);
                 markwon.setMarkdown(h.text, m.streaming ? shown + " ▍" : shown);

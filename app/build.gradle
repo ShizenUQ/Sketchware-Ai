@@ -19,7 +19,7 @@ android {
         targetSdk = 28
         minSdk = 26
         versionCode = 150
-        versionName = "v7.1.0-ai.9"
+        versionName = "v7.1.0-ai.13"
 
         buildConfigField("String", "GIT_HASH", "\"${gitCommitHash}\"")
 
