@@ -108,6 +108,15 @@ public class ProjectAiFragment extends Fragment {
         list.setAdapter(adapter);
 
         messages.addAll(AiChatStore.load(project.chatFile()));
+        if (runningMarker().exists() && !ACTIVE.contains(project.scId())) {
+            // the last task never reported back: the app was closed, frozen or crashed during it
+            markRunning(false);
+            AiMessage n = new AiMessage(AiMessage.ASSISTANT, "⚠️ The last task was interrupted (the app was closed, put to sleep or crashed). "
+                    + "Everything the AI had already written is saved. Send \"continue\" to pick it up.");
+            n.kind = AiMessage.KIND_NOTICE;
+            messages.add(n);
+            AiChatStore.save(project.chatFile(), messages);
+        }
         adapter.notifyDataSetChanged();
         scrollToBottom();
 
@@ -261,6 +270,8 @@ public class ProjectAiFragment extends Fragment {
                 ? config.systemPrompt : "";
         final AiPrompts.Facts facts = project.facts(requireContext(), extra);
 
+        final android.content.Context appContext = requireContext().getApplicationContext();
+        final String scIdForActive = project.scId();
         agent = new AiAgent(client, project, config.copy(), facts, new AiAgent.Callback() {
             @Override
             public void onAdd(AiMessage m) {
@@ -290,6 +301,9 @@ public class ProjectAiFragment extends Fragment {
             public void onFinished(String error, boolean cancelled) {
                 running = false;
                 agent = null;
+                markRunning(false);
+                ACTIVE.remove(scIdForActive);
+                AiWorkService.stop(appContext);
                 if (!isAdded()) return;
                 // drop an empty reply left by Stop
                 for (int i = messages.size() - 1; i >= 0; i--) {
@@ -313,8 +327,34 @@ public class ProjectAiFragment extends Fragment {
         }, ui::post).withBuildRunner(this::runBuildFromAgent).withUiRunner(this::runUiFromAgent);
 
         setRunning(true);
+        markRunning(true);
+        ACTIVE.add(project.scId());
+        AiWorkService.start(requireContext().getApplicationContext());
         final AiAgent a = agent;
         executor.execute(() -> a.run(snapshot, turnId));
+    }
+
+    /** A file that exists only while the AI works: if it's still there next time, the task was interrupted. */
+    private static final java.util.Set<String> ACTIVE = java.util.Collections.synchronizedSet(new java.util.HashSet<>());
+
+    private File runningMarker() {
+        File dir = project.chatFile().getParentFile();
+        return new File(dir, "running.flag");
+    }
+
+    private void markRunning(boolean on) {
+        try {
+            File f = runningMarker();
+            if (on) {
+                File dir = f.getParentFile();
+                if (dir != null) //noinspection ResultOfMethodCallIgnored
+                    dir.mkdirs();
+                //noinspection ResultOfMethodCallIgnored
+                f.createNewFile();
+            } else //noinspection ResultOfMethodCallIgnored
+                f.delete();
+        } catch (Exception ignored) {
+        }
     }
 
     /** Runs on the agent thread: starts the real build on the UI thread and waits for it. */
@@ -612,6 +652,7 @@ public class ProjectAiFragment extends Fragment {
         pm.getMenu().add(0, 2, 1, "New chat");
         pm.getMenu().add(0, 3, 2, project.isAiProject() ? "Back to block project" : "Make AI project");
         pm.getMenu().add(0, 4, 3, "AI settings (key, provider)");
+        pm.getMenu().add(0, 7, 4, "Copy AI log (last task)");
         pm.setOnMenuItemClickListener(item -> {
             switch (item.getItemId()) {
                 case 1:
@@ -629,6 +670,9 @@ public class ProjectAiFragment extends Fragment {
                     return true;
                 case 4:
                     startActivity(new Intent(requireContext(), AiSettingsActivity.class));
+                    return true;
+                case 7:
+                    copyAiLog();
                     return true;
                 default:
                     return false;
@@ -786,6 +830,26 @@ public class ProjectAiFragment extends Fragment {
 
     private void scrollToBottom() {
         if (list != null && !messages.isEmpty()) list.scrollToPosition(messages.size() - 1);
+    }
+
+    private void copyAiLog() {
+        try {
+            java.io.File f = new java.io.File(project.undoDir().getParentFile(), "last_turn.log");
+            if (!f.exists()) {
+                Toast.makeText(requireContext(), "No log yet. Send the AI a task first.", Toast.LENGTH_LONG).show();
+                return;
+            }
+            StringBuilder sb = new StringBuilder();
+            try (java.io.BufferedReader br = new java.io.BufferedReader(new java.io.FileReader(f))) {
+                String ln;
+                while ((ln = br.readLine()) != null) sb.append(ln).append('\n');
+            }
+            String t = sb.toString();
+            if (t.length() > 20000) t = t.substring(t.length() - 20000);
+            copy("AI log", t);
+        } catch (Exception e) {
+            Toast.makeText(requireContext(), "Could not read the log: " + e.getMessage(), Toast.LENGTH_LONG).show();
+        }
     }
 
     private void copy(String label, String text) {

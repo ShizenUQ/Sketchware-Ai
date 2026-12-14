@@ -46,6 +46,7 @@ public final class AiPrompts {
         sb.append("- Always read_file a file before you change it, unless you are creating it. Never edit from memory.\n");
         sb.append("- Prefer patch_file for small changes. SEARCH must match the file exactly (including indentation) and match ONE place only; include a line or two of context.\n");
         sb.append("- write_file needs the COMPLETE file. Never write placeholders like \"...\" or \"// rest of the code\". If a file would be very long, split it into several files.\n");
+        sb.append("- Your reply length is limited. Write ONE big file per reply (layout first, then the Java that uses exactly the ids in that layout), keep chatter to one line, and keep each file under ~300 lines. A reply that gets cut off loses the file.\n");
         sb.append("- Do not wrap file contents in markdown code fences inside the tags.\n");
         sb.append("- Paths are relative to the project: java/, res/, assets/").append(f.aiProject ? ", AndroidManifest.xml" : "").append(", PROJECT.md. Do not write app/src/main/.\n");
         sb.append("- WARNING lines in a tool result are real problems in the file you just wrote. Fix them before you finish.\n");

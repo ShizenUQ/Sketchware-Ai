@@ -549,7 +549,7 @@ public final class AiFileTools {
     public Result run(AiToolParser.Call c) {
         if (c.incomplete && c.hasBody()) {
             return Result.error(c.name + " for '" + c.path() + "' was cut off before its closing tag, so nothing was changed. "
-                    + "Send it again; if the file is long, split it into smaller files or use patch_file.");
+                    + "Your reply hit the output limit. Send ONLY this one file again, with no explanation text. If it is very long (300+ lines), split it into two files or write a short version first and extend it with patch_file.");
         }
         if (!c.hasBody() && !AiToolParser.LIST_FILES.equals(c.name) && !AiToolParser.READ_BUILD_LOG.equals(c.name) && c.path().isEmpty()) {
             return Result.error(c.name + " needs a path=\"...\" attribute");
