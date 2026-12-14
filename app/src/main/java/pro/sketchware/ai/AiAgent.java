@@ -93,6 +93,13 @@ public final class AiAgent {
         List<AiMessage> send = compact(chat);
         final int turnStart = send.size();
         String error = null;
+        cutNudges = 0;
+        try {
+            File d = ws.undoDir() == null ? null : ws.undoDir().getParentFile();
+            if (d != null) new File(d, "last_turn.log").delete();
+        } catch (Exception ignored) {
+        }
+        turnLog("TURN START model=" + cfg.model + " thinking=" + cfg.thinking + " maxTokens=" + cfg.maxTokens);
         Map<String, Integer> seen = new HashMap<>();
 
         try {
@@ -107,6 +114,7 @@ public final class AiAgent {
 
                 final StringBuilder text = new StringBuilder();
                 final StringBuilder thought = new StringBuilder();
+                final boolean[] truncated = {false};
                 final int[] thoughtChars = {0};
                 final String[] fail = {null};
                 final AiClient.StreamListener listener = new AiClient.StreamListener() {
@@ -118,6 +126,11 @@ public final class AiAgent {
                             reply.content = snap;
                             cb.onUpdate(reply);
                         });
+                    }
+
+                    @Override
+                    public void onTruncated() {
+                        truncated[0] = true;
                     }
 
                     @Override
@@ -160,6 +173,7 @@ public final class AiAgent {
                     }
                     lastRequestAt = System.currentTimeMillis();
                     text.setLength(0);
+                    truncated[0] = false;
                     thought.setLength(0);
                     thoughtChars[0] = 0;
                     fail[0] = null;
@@ -215,6 +229,22 @@ public final class AiAgent {
                 }
                 send.add(new AiMessage(AiMessage.ASSISTANT, shown));
 
+                turnLog("step " + step + ": reply " + raw.length() + " chars, thinking text received: " + thoughtChars[0] + " chars");
+                if (truncated[0]) {
+                    turnLog("step " + step + ": reply CUT OFF by the output limit (" + full.length() + " chars, calls=" + calls.size() + ")");
+                }
+                if (calls.isEmpty() && truncated[0] && cutNudges < 3) {
+                    // cut off before it got to any tool call: do NOT treat that as "finished"
+                    cutNudges++;
+                    send.add(new AiMessage(AiMessage.USER, "[IDE NOTICE] Your last reply was cut off by the output limit before you finished. "
+                            + "Carry on with the next step now: use tool tags, write ONE file per reply, keep any explanation to one short line."));
+                    post(() -> {
+                        AiMessage n = new AiMessage(AiMessage.ASSISTANT, "↻ The reply hit the output limit, asking the AI to continue…");
+                        n.kind = AiMessage.KIND_NOTICE;
+                        cb.onAdd(n);
+                    });
+                    continue;
+                }
                 if (calls.isEmpty() && fakeResults && fakeNudges < 2) {
                     // the model pretended to run tools: don't believe it, make it do the real thing
                     fakeNudges++;
@@ -259,8 +289,21 @@ public final class AiAgent {
                     results.append("\n### ").append(AiToolParser.summary(call, true)).append('\n').append(r.text).append('\n');
                     if (summary.length() > 0) summary.append('\n');
                     long took = System.currentTimeMillis() - t0;
+                    turnLog("step " + step + ": " + AiToolParser.summary(call, false) + " -> " + (r.ok ? "ok" : "ERROR") + " " + took + "ms | " + firstLine(r.text));
                     summary.append(r.ok ? "✓ " : "✗ ").append(firstLine(r.text));
+                    if (r.text.contains("PRECHECK_FAILED")) {
+                        for (String ln : r.text.split("\n")) {
+                            if (ln.startsWith("- ")) {
+                                summary.append("\n   ").append(ln.length() > 150 ? ln.substring(0, 150) + "…" : ln);
+                                break;
+                            }
+                        }
+                    }
                     if (took >= 2000) summary.append("  ·  ").append(took / 1000).append("s");
+                }
+                if (truncated[0]) {
+                    results.append("\nIMPORTANT: your reply hit the output limit and was cut. Write ONE large file per reply, "
+                            + "no long explanations, then continue with the next file.\n");
                 }
                 results.append("\nContinue the task. If everything is done, give the user a short summary and use no more tools.");
 
@@ -299,6 +342,7 @@ public final class AiAgent {
         }
         final String err = error;
         final boolean wasCancelled = cancelled;
+        turnLog("TURN END: " + (err != null ? "stopped: " + err : wasCancelled ? "cancelled by user" : "finished normally"));
         post(() -> cb.onFinished(err, wasCancelled));
     }
 
@@ -372,7 +416,21 @@ public final class AiAgent {
     }
 
     private long paceMs = 0, lastRequestAt = 0;
-    private int fakeNudges = 0;
+    private int fakeNudges = 0, cutNudges = 0;
+
+    /** Plain-text log of this task, kept in the project (More → Copy AI log) so a mystery stop can be diagnosed. */
+    private void turnLog(String line) {
+        try {
+            File dir = ws.undoDir() == null ? null : ws.undoDir().getParentFile();
+            if (dir == null) return;
+            //noinspection ResultOfMethodCallIgnored
+            dir.mkdirs();
+            try (java.io.FileWriter w = new java.io.FileWriter(new File(dir, "last_turn.log"), true)) {
+                w.write(new java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(new java.util.Date()) + "  " + line + "\n");
+            }
+        } catch (Exception ignored) {
+        }
+    }
 
     /** What the server literally said (first ~220 chars), so the user can see the real reason. */
     static String rawDetail(String err) {

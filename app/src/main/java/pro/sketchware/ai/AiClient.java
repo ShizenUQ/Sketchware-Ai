@@ -35,6 +35,10 @@ public class AiClient implements AiAgent.ChatBackend {
         default void onThought(String text) {
         }
 
+        /** The reply was cut off because it hit the output-token limit. */
+        default void onTruncated() {
+        }
+
         void onDone(int inputTokens, int outputTokens);
 
         void onError(String message);
@@ -72,7 +76,7 @@ public class AiClient implements AiAgent.ChatBackend {
                     chatGemini(cfg, history, listener, true);
                     break;
                 default:
-                    chatOpenAi(cfg, history, listener, true, true);
+                    chatOpenAi(cfg, history, listener, true, true, true);
                     break;
             }
         } catch (Exception e) {
@@ -102,12 +106,31 @@ public class AiClient implements AiAgent.ChatBackend {
         return out;
     }
 
-    private void chatOpenAi(AiConfig cfg, List<AiMessage> history, StreamListener l, boolean withUsage, boolean withThinking) throws IOException {
+    /** The model must never write tool results itself; stopping there also saves the tokens it would waste. */
+    private static com.google.gson.JsonArray stopArray() {
+        com.google.gson.JsonArray a = new com.google.gson.JsonArray();
+        a.add("<tool_results");
+        a.add("[TOOL RESULTS");
+        return a;
+    }
+
+    private void chatOpenAi(AiConfig cfg, List<AiMessage> history, StreamListener l, boolean withUsage, boolean withThinking, boolean withStop) throws IOException {
         JsonObject body = new JsonObject();
         body.addProperty("model", cfg.model);
         body.addProperty("stream", true);
+        if (withStop) body.add("stop", stopArray());
         String effort = withThinking ? AiThinking.openAiEffort(cfg.thinking) : null;
         if (effort != null) body.addProperty("reasoning_effort", effort);
+        if (withThinking && cfg.cleanBaseUrl().contains("generativelanguage.googleapis.com")) {
+            // Gemini's OpenAI-compatible endpoint only returns thoughts when asked
+            JsonObject tc = new JsonObject();
+            tc.addProperty("include_thoughts", true);
+            JsonObject g = new JsonObject();
+            g.add("thinking_config", tc);
+            JsonObject eb = new JsonObject();
+            eb.add("google", g);
+            body.add("extra_body", eb);
+        }
         if (withUsage) {
             JsonObject so = new JsonObject();
             so.addProperty("include_usage", true);
@@ -130,12 +153,17 @@ public class AiClient implements AiAgent.ChatBackend {
                 String err = readError(res);
                 // some OpenAI-compatible servers reject stream_options -> retry once without it
                 if (withUsage && res.code() == 400 && err.contains("stream_options")) {
-                    chatOpenAi(cfg, history, l, false, withThinking);
+                    chatOpenAi(cfg, history, l, false, withThinking, withStop);
+                    return;
+                }
+                // some models refuse the "stop" setting -> retry without it
+                if (withStop && res.code() == 400 && err.toLowerCase(java.util.Locale.ROOT).contains("stop")) {
+                    chatOpenAi(cfg, history, l, withUsage, withThinking, false);
                     return;
                 }
                 // server doesn't know reasoning_effort -> retry without it
                 if (effort != null && res.code() == 400 && AiThinking.rejected(err)) {
-                    chatOpenAi(cfg, history, l, withUsage, false);
+                    chatOpenAi(cfg, history, l, withUsage, false, withStop);
                     return;
                 }
                 l.onError(err);
@@ -148,6 +176,7 @@ public class AiClient implements AiAgent.ChatBackend {
                 if (o.has("error")) throw new IOException(errorText(o));
                 JsonArray choices = arr(o, "choices");
                 if (choices != null && choices.size() > 0) {
+                    if ("length".equals(str(choices.get(0).getAsJsonObject(), "finish_reason"))) l.onTruncated();
                     JsonObject delta = obj(choices.get(0).getAsJsonObject(), "delta");
                     String th = str(delta, "reasoning_content");
                     if (th == null || th.isEmpty()) th = str(delta, "reasoning");
@@ -170,6 +199,7 @@ public class AiClient implements AiAgent.ChatBackend {
         body.addProperty("model", cfg.model);
         body.addProperty("max_tokens", cfg.maxTokens);
         body.addProperty("stream", true);
+        body.add("stop_sequences", stopArray());
         if (!cfg.systemPrompt.trim().isEmpty()) body.addProperty("system", cfg.systemPrompt);
         JsonArray msgs = new JsonArray();
         for (AiMessage m : clean(history)) msgs.add(msg(m.role, m.content));
@@ -199,6 +229,7 @@ public class AiClient implements AiAgent.ChatBackend {
                     JsonObject u = obj(obj(o, "message"), "usage");
                     if (u != null) usage[0] = num(u, "input_tokens");
                 } else if ("message_delta".equals(type)) {
+                    if ("max_tokens".equals(str(obj(o, "delta"), "stop_reason"))) l.onTruncated();
                     JsonObject u = obj(o, "usage");
                     if (u != null) usage[1] = num(u, "output_tokens");
                 } else if ("error".equals(type)) {
@@ -225,7 +256,8 @@ public class AiClient implements AiAgent.ChatBackend {
         }
         body.add("contents", contents);
         JsonObject gen = new JsonObject();
-        gen.addProperty("maxOutputTokens", cfg.maxTokens);
+        gen.addProperty("maxOutputTokens", Math.max(cfg.maxTokens, 32768)); // thinking tokens count against this too
+        gen.add("stopSequences", stopArray());
         JsonObject think = withThinking ? AiThinking.gemini(cfg.model, cfg.thinking) : null;
         if (think != null) gen.add("thinkingConfig", think);
         body.add("generationConfig", gen);
@@ -253,6 +285,7 @@ public class AiClient implements AiAgent.ChatBackend {
                 if (o.has("error")) throw new IOException(errorText(o));
                 JsonArray cands = arr(o, "candidates");
                 if (cands != null && cands.size() > 0) {
+                    if ("MAX_TOKENS".equals(str(cands.get(0).getAsJsonObject(), "finishReason"))) l.onTruncated();
                     JsonObject content = obj(cands.get(0).getAsJsonObject(), "content");
                     JsonArray parts = arr(content, "parts");
                     if (parts != null) {
